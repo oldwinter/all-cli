@@ -474,7 +474,7 @@ func TestStatusHelpIncludesDescription(t *testing.T) {
 	if !strings.Contains(help, "registry") {
 		t.Fatalf("expected status long help to mention registry, got:\n%s", help)
 	}
-	const progress = "When not using --json, --ids, --summary-only, --quiet, or --no-progress, a progress indicator may be shown on stderr while tools are checked."
+	const progress = "When not using --json, --ids, --summary-only, --quiet, --healthy-only, or --no-progress, a progress indicator may be shown on stderr while tools are checked."
 	if strings.Count(help, progress) != 1 {
 		t.Fatalf("expected one progress-indicator sentence, got:\n%s", help)
 	}
@@ -568,5 +568,18 @@ func TestStatusCommandRejectsUnconfiguredWithMissing(t *testing.T) {
 	_, _, err := executeTestCommand(t, newStatusCommand(opts, cliFakeRunner{}), "--unconfigured-only", "--missing-only")
 	if err == nil || !strings.Contains(err.Error(), "if any flags in the group") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestStatusCommandRejectsHealthyWithIssueFilters(t *testing.T) {
+	for _, args := range [][]string{
+		{"--healthy-only", "--missing-only"},
+		{"--healthy-only", "--unconfigured-only"},
+		{"--healthy-only", "--quiet"},
+	} {
+		_, _, err := executeTestCommand(t, newStatusCommand(&rootOptions{Timeout: time.Second}, cliFakeRunner{}), args...)
+		if err == nil || !strings.Contains(err.Error(), "if any flags in the group") {
+			t.Fatalf("status %v error = %v, want mutually exclusive flags", args, err)
+		}
 	}
 }
