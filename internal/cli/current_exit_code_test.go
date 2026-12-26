@@ -165,6 +165,52 @@ func TestCurrentCommandUnresolvedOnlyTreatsBlankValuesAsUnresolved(t *testing.T)
 	}
 }
 
+func TestCurrentCommandExitCodeComposesWithMarkdown(t *testing.T) {
+	stubCurrentContexts(t, map[string]map[string]string{
+		"aws":    {"profile": "work"},
+		"docker": nil,
+	})
+
+	stdout, stderr, err := executeTestCommand(
+		t,
+		newCurrentCommand(&rootOptions{Timeout: time.Second}, cliFakeRunner{}),
+		"--markdown", "--exit-code",
+	)
+
+	if !errors.Is(err, errCurrentContextsUnresolved) {
+		t.Fatalf("error = %v, want errCurrentContextsUnresolved", err)
+	}
+	if stderr != "" {
+		t.Fatalf("expected empty stderr, got %q", stderr)
+	}
+	for _, want := range []string{
+		"# all-cli current contexts",
+		"| Tool | Current context |",
+		"| aws | profile=work |",
+		"| docker | none |",
+		"Current: 2 tools, 1 with a readable context",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("markdown output missing %q:\n%s", want, stdout)
+		}
+	}
+
+	healthyOut, healthyErr, err := executeTestCommand(
+		t,
+		newCurrentCommand(&rootOptions{Timeout: time.Second}, cliFakeRunner{}),
+		"--tools", "aws", "--markdown", "--exit-code",
+	)
+	if err != nil {
+		t.Fatalf("unexpected error for healthy markdown gate: %v", err)
+	}
+	if healthyErr != "" {
+		t.Fatalf("expected empty stderr, got %q", healthyErr)
+	}
+	if !strings.Contains(healthyOut, "| aws | profile=work |") {
+		t.Fatalf("healthy markdown output missing aws row:\n%s", healthyOut)
+	}
+}
+
 func stubCurrentContexts(t *testing.T, contexts map[string]map[string]string) {
 	t.Helper()
 

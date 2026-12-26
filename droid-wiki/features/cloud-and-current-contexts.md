@@ -37,6 +37,8 @@ Vercel, Railway, and Netlify are registered as cloud tools. Their adapters repor
 
 `watch` reuses the current-context evaluation path on a timer. It keeps only installed tools with the `has_contexts` capability, compares normalized current values between frames, and prints added, changed, or removed tool IDs. `--frames` provides a bounded run for logs and verification.
 
+`all-cli current --markdown` renders the filtered, installed-only context view as a paste-ready table for issue, pull request, and incident notes.
+
 ## Integration points
 
 These tools appear in the same [status inventory](status-inventory.md) as context-switchable tools. Field descriptions are maintained in `internal/tools/metadata.go`.

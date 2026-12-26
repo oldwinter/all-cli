@@ -22,6 +22,7 @@ func newCurrentCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	var ids bool
 	var summaryOnly bool
 	var unresolvedOnly bool
+	var markdown bool
 	var exitCode bool
 
 	cmd := &cobra.Command{
@@ -35,6 +36,7 @@ external commands. When combined, both filters must match.
 Use --ids to print one installed context-aware tool ID per line.
 Use --summary-only to print a prompt-friendly count instead of the context table.
 Use --unresolved-only to show installed tools without a readable current context.
+Use --markdown to print the filtered view as a paste-ready Markdown table.
 Use --exit-code to return status 1 when any displayed installed tool has no readable
 current context. Combine it with --summary-only for a one-line context health gate.`,
 		Example: `  all-cli current
@@ -43,6 +45,7 @@ current context. Combine it with --summary-only for a one-line context health ga
   all-cli current --unresolved-only
   all-cli current --ids
   all-cli current --summary-only
+  all-cli current --markdown
   all-cli current --summary-only --exit-code
   all-cli current --unresolved-only --ids --exit-code
   all-cli current --json`,
@@ -64,7 +67,7 @@ current context. Combine it with --summary-only for a one-line context health ga
 			}
 
 			var spinner *progressSpinner
-			if !opts.JSON && !ids && !summaryOnly && !opts.NoProgress && showStatusSpinner() {
+			if shouldShowCurrentSpinner(opts, ids, summaryOnly, markdown) {
 				spinner = newProgressSpinner(cmd.ErrOrStderr(), len(contextRegistry))
 				spinner.Start()
 			}
@@ -92,7 +95,7 @@ current context. Combine it with --summary-only for a one-line context health ga
 				if unresolvedOnly {
 					report.Tools = filterUnresolvedCurrentTools(report.Tools)
 				}
-				if err := printCurrentReport(cmd, report, ids, summaryOnly, unresolvedOnly); err != nil {
+				if err := printCurrentReport(cmd, report, ids, summaryOnly, markdown, unresolvedOnly); err != nil {
 					return err
 				}
 			}
@@ -109,16 +112,25 @@ current context. Combine it with --summary-only for a one-line context health ga
 	cmd.Flags().BoolVar(&ids, "ids", false, "Print only installed context-aware tool IDs, one per line (ignored with --json)")
 	cmd.Flags().BoolVar(&summaryOnly, "summary-only", false, "Print only the one-line current-context summary (ignored with --json)")
 	cmd.Flags().BoolVar(&unresolvedOnly, "unresolved-only", false, "Show only installed tools without a readable current context (ignored with --json)")
+	cmd.Flags().BoolVar(&markdown, "markdown", false, "Print a paste-ready Markdown context table (ignored with --json)")
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "Return status 1 when any displayed installed tool has no readable current context")
+	cmd.MarkFlagsMutuallyExclusive("markdown", "ids")
+	cmd.MarkFlagsMutuallyExclusive("markdown", "summary-only")
 	return cmd
 }
 
-func printCurrentReport(cmd *cobra.Command, report model.StatusReport, ids, summaryOnly, unresolvedOnly bool) error {
+func shouldShowCurrentSpinner(opts *rootOptions, ids, summaryOnly, markdown bool) bool {
+	return !opts.JSON && !ids && !summaryOnly && !markdown && !opts.NoProgress && showStatusSpinner()
+}
+
+func printCurrentReport(cmd *cobra.Command, report model.StatusReport, ids, summaryOnly, markdown, unresolvedOnly bool) error {
 	switch {
 	case ids:
 		return printCurrentIDs(cmd, report.Tools)
 	case summaryOnly:
 		output.PrintCurrentSummary(cmd.OutOrStdout(), report)
+	case markdown:
+		output.PrintCurrentMarkdown(cmd.OutOrStdout(), report)
 	case unresolvedOnly:
 		output.PrintUnresolvedCurrentTable(cmd.OutOrStdout(), report)
 	default:
