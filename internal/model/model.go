@@ -1,10 +1,16 @@
 // Package model defines shared types for tool status reporting.
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // SchemaVersionV01 is the current JSON schema version for status output.
 const SchemaVersionV01 = "v0.1"
+
+// OfflineSkippedWarning is attached when --offline skips network verification.
+const OfflineSkippedWarning = "offline mode: skipped network verification"
 
 // DiagnosticSchemaVersionV01 is the current JSON schema version for diagnostic output.
 const DiagnosticSchemaVersionV01 = "diagnostic-v0.1"
@@ -26,6 +32,16 @@ const (
 	ConfiguredNo      ConfiguredState = "no"
 	ConfiguredNA      ConfiguredState = "n/a"
 	ConfiguredUnknown ConfiguredState = "unknown"
+)
+
+// CredentialStorageKind describes how a CLI tool stores authentication credentials.
+type CredentialStorageKind string
+
+const (
+	CredentialStorageKeychain CredentialStorageKind = "keychain"
+	CredentialStorageFile     CredentialStorageKind = "file"
+	CredentialStorageEnv      CredentialStorageKind = "env"
+	CredentialStorageUnknown  CredentialStorageKind = "unknown"
 )
 
 // Capability describes what context-like features a tool supports.
@@ -199,29 +215,31 @@ type SnapshotDiffReport struct {
 }
 
 type StatusLegend struct {
-	Installed       string            `json:"installed,omitempty"`
-	ConfiguredState map[string]string `json:"configured_state,omitempty"`
-	Capabilities    map[string]string `json:"capabilities,omitempty"`
-	Current         string            `json:"current,omitempty"`
-	Warnings        string            `json:"warnings,omitempty"`
-	Errors          string            `json:"errors,omitempty"`
-	MetadataFields  map[string]string `json:"metadata_fields,omitempty"`
+	Installed         string            `json:"installed,omitempty"`
+	ConfiguredState   map[string]string `json:"configured_state,omitempty"`
+	CredentialStorage map[string]string `json:"credential_storage,omitempty"`
+	Capabilities      map[string]string `json:"capabilities,omitempty"`
+	Current           string            `json:"current,omitempty"`
+	Warnings          string            `json:"warnings,omitempty"`
+	Errors            string            `json:"errors,omitempty"`
+	MetadataFields    map[string]string `json:"metadata_fields,omitempty"`
 }
 
 // ToolSummary is the per-tool evaluation result included in a StatusReport.
 type ToolSummary struct {
-	ID              string            `json:"id"`
-	DisplayName     string            `json:"display_name"`
-	Category        string            `json:"category"`
-	Installed       bool              `json:"installed"`
-	InstallPath     string            `json:"install_path,omitempty"`
-	ConfiguredState ConfiguredState   `json:"configured_state"`
-	Configured      bool              `json:"configured"`
-	Capabilities    Capability        `json:"capabilities"`
-	Current         map[string]string `json:"current,omitempty"`
-	Metadata        ToolMetadata      `json:"metadata,omitempty"`
-	Warnings        []string          `json:"warnings,omitempty"`
-	Errors          []string          `json:"errors,omitempty"`
+	ID                string                `json:"id"`
+	DisplayName       string                `json:"display_name"`
+	Category          string                `json:"category"`
+	Installed         bool                  `json:"installed"`
+	InstallPath       string                `json:"install_path,omitempty"`
+	ConfiguredState   ConfiguredState       `json:"configured_state"`
+	Configured        bool                  `json:"configured"`
+	CredentialStorage CredentialStorageKind `json:"credential_storage,omitempty"`
+	Capabilities      Capability            `json:"capabilities"`
+	Current           map[string]string     `json:"current,omitempty"`
+	Metadata          ToolMetadata          `json:"metadata,omitempty"`
+	Warnings          []string              `json:"warnings,omitempty"`
+	Errors            []string              `json:"errors,omitempty"`
 }
 
 // StatusReport is the top-level structure for status output.
@@ -241,6 +259,23 @@ type UseResult struct {
 	Error   string            `json:"error,omitempty"`
 }
 
+// IsOnlyOfflineSkippedWarning reports whether warnings contains at least one
+// non-blank entry and every non-blank entry equals OfflineSkippedWarning.
+func IsOnlyOfflineSkippedWarning(warnings []string) bool {
+	sawOffline := false
+	for _, w := range warnings {
+		w = strings.TrimSpace(w)
+		if w == "" {
+			continue
+		}
+		if w != OfflineSkippedWarning {
+			return false
+		}
+		sawOffline = true
+	}
+	return sawOffline
+}
+
 // NewStatusReport creates a StatusReport pre-populated with the legend.
 func NewStatusReport(toolCount int) StatusReport {
 	return StatusReport{
@@ -252,6 +287,12 @@ func NewStatusReport(toolCount int) StatusReport {
 				"no":      "all-cli checked configuration for this tool and found it missing or empty.",
 				"n/a":     "all-cli does not evaluate configuration for this tool.",
 				"unknown": "all-cli could not determine configuration state reliably.",
+			},
+			CredentialStorage: map[string]string{
+				"keychain": "Credentials are stored in an OS keychain or credential helper.",
+				"file":     "Credentials are stored in a local configuration or credentials file.",
+				"env":      "Credentials are supplied through environment variables.",
+				"unknown":  "Credential storage mechanism could not be determined.",
 			},
 			Capabilities: map[string]string{
 				"has_contexts": "The tool exposes a current context-like concept that all-cli can read.",

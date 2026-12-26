@@ -60,7 +60,7 @@ selected captured tools, preserving their original order and facts.`,
 				// Timeout-aware so an explicit --timeout is not overridden by a
 				// per-tool registry default, and category-aware so --categories
 				// narrows the live evaluation too.
-				report, err = buildReportStatus(cmd.Context(), runner, opts.timeouts(), toolsFilter, categoriesFilter)
+				report, err = buildReportStatus(cmd.Context(), runner, opts.timeouts(), opts.evalOptions(), toolsFilter, categoriesFilter)
 			}
 			if err != nil {
 				return err

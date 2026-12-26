@@ -7,6 +7,7 @@ import (
 	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/model"
 	"github.com/oldwinter/all-cli/internal/output"
+	"github.com/oldwinter/all-cli/internal/tools"
 	"github.com/oldwinter/all-cli/internal/tools/glab"
 	"github.com/spf13/cobra"
 )
@@ -32,8 +33,16 @@ func newGLabStatusCommand(opts *rootOptions, runner execx.Runner) *cobra.Command
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			a := glab.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
-			cur, warnings, errs, _ := a.Current(ctx)
+			var cur map[string]string
+			var warnings, errs []string
+			if opts.offline() {
+				if def, ok := findToolByID("glab"); ok && def.OfflineCurrent != nil {
+					cur, warnings, errs = def.OfflineCurrent(ctx, true)
+				}
+			} else {
+				a := glab.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
+				cur, warnings, errs, _ = a.Current(ctx)
+			}
 
 			if opts.JSON {
 				return output.PrintJSON(cmd.OutOrStdout(), map[string]any{
@@ -78,10 +87,17 @@ func newGLabListCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			a := glab.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
-			lst, warnings, errs, err := a.ListInstances(ctx)
-			if err != nil {
-				errs = append(errs, err.Error())
+			var lst glab.List
+			var warnings, errs []string
+			if opts.offline() {
+				lst, warnings, errs = tools.GLabOfflineList()
+			} else {
+				a := glab.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
+				var err error
+				lst, warnings, errs, err = a.ListInstances(ctx)
+				if err != nil {
+					errs = append(errs, err.Error())
+				}
 			}
 
 			if opts.JSON {

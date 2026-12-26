@@ -423,6 +423,9 @@ func changedFields(before, after model.ToolSummary) []string {
 	if before.Configured != after.Configured {
 		fields = append(fields, "configured")
 	}
+	if before.CredentialStorage != after.CredentialStorage {
+		fields = append(fields, "credential_storage")
+	}
 	if !reflect.DeepEqual(before.Capabilities, after.Capabilities) {
 		fields = append(fields, "capabilities")
 	}

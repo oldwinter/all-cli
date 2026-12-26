@@ -72,7 +72,7 @@ current context. Combine it with --summary-only for a one-line context health ga
 				spinner.Start()
 			}
 
-			report := evaluateStatusRegistry(cmd.Context(), contextRegistry, runner, opts.timeouts(), spinner)
+			report := evaluateStatusRegistry(cmd.Context(), contextRegistry, runner, opts.timeouts(), opts.evalOptions(), spinner)
 			if spinner != nil {
 				spinner.Stop()
 			}

@@ -38,7 +38,15 @@ func ciEnvSet() bool {
 }
 
 func allCliNoProgressEnvSet() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("ALL_CLI_NO_PROGRESS"))) {
+	return envBoolEnabled("ALL_CLI_NO_PROGRESS")
+}
+
+func allCliOfflineEnvSet() bool {
+	return envBoolEnabled("ALL_CLI_OFFLINE")
+}
+
+func envBoolEnabled(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
 	case "1", "true", "yes", "on":
 		return true
 	default:

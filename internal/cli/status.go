@@ -104,7 +104,7 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 				spinner.Start()
 			}
 
-			report := evaluateStatusRegistry(cmd.Context(), reg, runner, opts.timeouts(), spinner)
+			report := evaluateStatusRegistry(cmd.Context(), reg, runner, opts.timeouts(), opts.evalOptions(), spinner)
 
 			if spinner != nil {
 				spinner.Stop()
@@ -234,6 +234,11 @@ func statusToolsNeedAttention(toolsList []model.ToolSummary) bool {
 
 // toolNeedsAttention mirrors the --quiet filter: anything not installed,
 // unconfigured, or carrying warnings/errors.
+//
+// In --offline mode, a locally configured tool (configured_state=yes) whose
+// only warning is the informational offline-skip notice is not treated as
+// needing attention, so `--offline --healthy-only` and `--offline --exit-code`
+// stay usable while JSON output still retains the warning for transparency.
 func toolNeedsAttention(tool model.ToolSummary) bool {
 	if !tool.Installed {
 		return true
@@ -241,18 +246,31 @@ func toolNeedsAttention(tool model.ToolSummary) bool {
 	if tool.ConfiguredState == model.ConfiguredNo {
 		return true
 	}
-	return len(tool.Warnings) > 0 || len(tool.Errors) > 0
+	if len(tool.Errors) > 0 {
+		return true
+	}
+	if len(tool.Warnings) == 0 {
+		return false
+	}
+	if tool.ConfiguredState == model.ConfiguredYes && model.IsOnlyOfflineSkippedWarning(tool.Warnings) {
+		return false
+	}
+	return true
 }
 
 // buildStatusReportWithTimeoutSettings evaluates the registry with the user's
 // full --timeout intent, so an explicit flag stays authoritative for tools that
 // declare their own default timeout.
 func buildStatusReportWithTimeoutSettings(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, toolsFilter string) (model.StatusReport, error) {
+	return buildStatusReportWithOptions(ctx, runner, timeouts, tools.EvalOptions{}, toolsFilter)
+}
+
+func buildStatusReportWithOptions(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, toolsFilter string) (model.StatusReport, error) {
 	reg, err := registryForToolsFilter(toolsFilter)
 	if err != nil {
 		return model.StatusReport{}, err
 	}
-	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, nil)
+	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, evalOpts, nil)
 	sortToolSummaries(report.Tools, statusSortTool)
 	return report, nil
 }
@@ -283,7 +301,7 @@ func registryForToolsFilter(toolsFilter string) ([]tools.ToolDefinition, error) 
 	return filtered, nil
 }
 
-func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, runner execx.Runner, timeouts timeoutSetting, spinner *progressSpinner) model.StatusReport {
+func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, spinner *progressSpinner) model.StatusReport {
 	report := model.NewStatusReport(len(reg))
 	report.GeneratedAt = time.Now()
 
@@ -292,7 +310,7 @@ func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, run
 		wg.Add(1)
 		go func(i int, def tools.ToolDefinition) {
 			defer wg.Done()
-			report.Tools[i] = evaluateToolSummary(ctx, def, runnerForTool(runner, timeouts, def))
+			report.Tools[i] = evalToolSummary(ctx, def, runnerForTool(runner, timeouts, def), evalOpts)
 			if spinner != nil {
 				spinner.Inc(def.ID)
 			}

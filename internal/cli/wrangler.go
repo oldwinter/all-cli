@@ -40,10 +40,19 @@ func newWranglerCurrentCommand(opts *rootOptions, runner execx.Runner) *cobra.Co
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			a := toolwrangler.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
-			cur, warnings, errs, err := a.Current(ctx)
-			if err != nil {
-				errs = append(errs, err.Error())
+			var cur map[string]string
+			var warnings, errs []string
+			if opts.offline() {
+				if def, ok := findToolByID("wrangler"); ok && def.OfflineCurrent != nil {
+					cur, warnings, errs = def.OfflineCurrent(ctx, true)
+				}
+			} else {
+				a := toolwrangler.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
+				var err error
+				cur, warnings, errs, err = a.Current(ctx)
+				if err != nil {
+					errs = append(errs, err.Error())
+				}
 			}
 
 			if opts.JSON {

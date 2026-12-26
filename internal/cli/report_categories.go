@@ -6,13 +6,14 @@ import (
 
 	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/model"
+	"github.com/oldwinter/all-cli/internal/tools"
 )
 
 // buildReportStatus evaluates the registry for `report`, honouring both the
 // --tools and --categories filters. It takes the caller's full timeout intent so
 // an explicit --timeout stays authoritative for tools that declare their own
 // default.
-func buildReportStatus(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, toolsFilter, categoriesFilter string) (model.StatusReport, error) {
+func buildReportStatus(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, toolsFilter, categoriesFilter string) (model.StatusReport, error) {
 	reg, err := registryForToolsFilter(toolsFilter)
 	if err != nil {
 		return model.StatusReport{}, err
@@ -21,7 +22,7 @@ func buildReportStatus(ctx context.Context, runner execx.Runner, timeouts timeou
 	if err != nil {
 		return model.StatusReport{}, err
 	}
-	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, nil)
+	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, evalOpts, nil)
 	sortToolSummaries(report.Tools, statusSortTool)
 	return report, nil
 }

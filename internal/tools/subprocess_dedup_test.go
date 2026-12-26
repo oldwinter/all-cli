@@ -65,7 +65,8 @@ func (r *dupRecordingRunner) sortedCalls() []string {
 // shell out. It is the exact set the P1-1 finding named.
 var adapterToolIDs = []string{
 	"aws", "aliyun", "wrangler", "vercel", "railway", "netlify",
-	"kubectl", "docker", "gh", "glab", "kargo", "argocd", "opencli",
+	"kubectl", "docker", "gh", "glab", "linear", "kargo", "argocd",
+	"opencli", "orca", "magpie", "herdr",
 }
 
 // runBothCallbacks mirrors what Evaluate does after LookPath succeeds: run
