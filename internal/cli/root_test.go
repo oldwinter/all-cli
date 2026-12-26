@@ -165,7 +165,9 @@ func TestRootHelpGroupsCommands(t *testing.T) {
 	for _, needle := range []string{
 		"NO_COLOR",
 		"ALL_CLI_NO_PROGRESS",
+		"ALL_CLI_OFFLINE",
 		"--no-progress",
+		"--offline",
 		"TERM",
 		"CI",
 	} {

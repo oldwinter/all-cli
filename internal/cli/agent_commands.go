@@ -161,7 +161,7 @@ human-readable table that diff cannot parse.`,
   all-cli snapshot --json | all-cli diff before.json -`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			report, err := buildStatusReport(cmd.Context(), runner, opts.Timeout, toolsFilter)
+			report, err := buildStatusReportWithOptions(cmd.Context(), runner, opts.timeouts(), opts.evalOptions(), toolsFilter)
 			if err != nil {
 				return err
 			}
@@ -264,7 +264,7 @@ func buildDiagnosticReport(cmd *cobra.Command, opts *rootOptions, runner execx.R
 	if err := validateAgentProfile(profile); err != nil {
 		return model.DiagnosticReport{}, err
 	}
-	statusReport, err := buildStatusReport(cmd.Context(), runner, opts.Timeout, toolsFilter)
+	statusReport, err := buildStatusReportWithOptions(cmd.Context(), runner, opts.timeouts(), opts.evalOptions(), toolsFilter)
 	if err != nil {
 		return model.DiagnosticReport{}, err
 	}

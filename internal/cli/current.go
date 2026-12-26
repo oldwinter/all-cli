@@ -59,7 +59,7 @@ Use --unresolved-only to show installed tools without a readable current context
 				spinner.Start()
 			}
 
-			report := evaluateStatusRegistry(cmd.Context(), contextRegistry, runner, opts.timeouts(), spinner)
+			report := evaluateStatusRegistry(cmd.Context(), contextRegistry, runner, opts.timeouts(), opts.evalOptions(), spinner)
 			if spinner != nil {
 				spinner.Stop()
 			}

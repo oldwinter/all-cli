@@ -93,7 +93,7 @@ Use --healthy-only to show only installed tools without configuration issues, wa
 				spinner.Start()
 			}
 
-			report := evaluateStatusRegistry(cmd.Context(), reg, runner, opts.timeouts(), spinner)
+			report := evaluateStatusRegistry(cmd.Context(), reg, runner, opts.timeouts(), opts.evalOptions(), spinner)
 
 			if spinner != nil {
 				spinner.Stop()
@@ -205,11 +205,15 @@ func toolNeedsAttention(tool model.ToolSummary) bool {
 // full --timeout intent, so an explicit flag stays authoritative for tools that
 // declare their own default timeout.
 func buildStatusReportWithTimeoutSettings(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, toolsFilter string) (model.StatusReport, error) {
+	return buildStatusReportWithOptions(ctx, runner, timeouts, tools.EvalOptions{}, toolsFilter)
+}
+
+func buildStatusReportWithOptions(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, toolsFilter string) (model.StatusReport, error) {
 	reg, err := registryForToolsFilter(toolsFilter)
 	if err != nil {
 		return model.StatusReport{}, err
 	}
-	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, nil)
+	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, evalOpts, nil)
 	sortToolSummaries(report.Tools, statusSortTool)
 	return report, nil
 }
@@ -240,7 +244,7 @@ func registryForToolsFilter(toolsFilter string) ([]tools.ToolDefinition, error) 
 	return filtered, nil
 }
 
-func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, runner execx.Runner, timeouts timeoutSetting, spinner *progressSpinner) model.StatusReport {
+func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, spinner *progressSpinner) model.StatusReport {
 	report := model.NewStatusReport(len(reg))
 	report.GeneratedAt = time.Now()
 
@@ -249,7 +253,7 @@ func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, run
 		wg.Add(1)
 		go func(i int, def tools.ToolDefinition) {
 			defer wg.Done()
-			report.Tools[i] = evaluateToolSummary(ctx, def, runnerForTool(runner, timeouts, def))
+			report.Tools[i] = evalToolSummary(ctx, def, runnerForTool(runner, timeouts, def), evalOpts)
 			if spinner != nil {
 				spinner.Inc(def.ID)
 			}

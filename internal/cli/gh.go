@@ -92,10 +92,19 @@ func newGHCurrentCommand(opts *rootOptions, runner execx.Runner) *cobra.Command 
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			a := gh.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
-			cur, warnings, errs, err := a.Current(ctx)
-			if err != nil {
-				errs = append(errs, err.Error())
+			var cur map[string]string
+			var warnings, errs []string
+			if opts.offline() {
+				if def, ok := findToolByID("gh"); ok && def.OfflineCurrent != nil {
+					cur, warnings, errs = def.OfflineCurrent(ctx, true)
+				}
+			} else {
+				a := gh.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
+				var err error
+				cur, warnings, errs, err = a.Current(ctx)
+				if err != nil {
+					errs = append(errs, err.Error())
+				}
 			}
 			if opts.JSON {
 				return output.PrintJSON(cmd.OutOrStdout(), map[string]any{

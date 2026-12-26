@@ -16,16 +16,28 @@ import (
 )
 
 var (
-	findToolByID        = tools.FindByID
-	evaluateToolSummary = tools.Evaluate
+	findToolByID                   = tools.FindByID
+	evaluateToolSummary            = tools.Evaluate
+	evaluateToolSummaryWithOptions = tools.EvaluateWithOptions
 )
 
+func evalToolSummary(ctx context.Context, def tools.ToolDefinition, runner execx.Runner, evalOpts tools.EvalOptions) model.ToolSummary {
+	if evalOpts == (tools.EvalOptions{}) {
+		return evaluateToolSummary(ctx, def, runner)
+	}
+	return evaluateToolSummaryWithOptions(ctx, def, runner, evalOpts)
+}
+
 func evaluateStatusSummary(ctx context.Context, toolID string, runner execx.Runner, timeouts timeoutSetting) (model.ToolSummary, error) {
+	return evaluateStatusSummaryWithOptions(ctx, toolID, runner, timeouts, tools.EvalOptions{})
+}
+
+func evaluateStatusSummaryWithOptions(ctx context.Context, toolID string, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions) (model.ToolSummary, error) {
 	def, ok := findToolByID(toolID)
 	if !ok {
 		return model.ToolSummary{}, fmt.Errorf("%s tool definition not found", toolID)
 	}
-	return evaluateToolSummary(ctx, def, runnerForTool(runner, timeouts, def)), nil
+	return evalToolSummary(ctx, def, runnerForTool(runner, timeouts, def), evalOpts), nil
 }
 
 // singleToolStatusReport wraps one tool summary in the same StatusReport shape
@@ -44,7 +56,7 @@ func printSingleToolStatus(w io.Writer, summary model.ToolSummary) {
 }
 
 func runSingleToolStatusCommand(cmd *cobra.Command, opts *rootOptions, runner execx.Runner, toolID string) error {
-	summary, err := evaluateStatusSummary(cmd.Context(), toolID, runner, opts.timeouts())
+	summary, err := evaluateStatusSummaryWithOptions(cmd.Context(), toolID, runner, opts.timeouts(), opts.evalOptions())
 	if err != nil {
 		return err
 	}

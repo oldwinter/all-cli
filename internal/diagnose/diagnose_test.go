@@ -82,9 +82,10 @@ func TestDiffSnapshotsChangesSortedByToolID(t *testing.T) {
 		ID: "kubectl", DisplayName: "Kubernetes", Category: "containers",
 		Installed: true, InstallPath: "/usr/local/bin/kubectl",
 		ConfiguredState: model.ConfiguredYes, Configured: true,
-		Capabilities: model.Capability{HasContexts: true, CanSwitch: true},
-		Current:      map[string]string{"context": "dev"},
-		Warnings:     []string{"warning"}, Errors: []string{"error"},
+		CredentialStorage: model.CredentialStorageFile,
+		Capabilities:      model.Capability{HasContexts: true, CanSwitch: true},
+		Current:           map[string]string{"context": "dev"},
+		Warnings:          []string{"warning"}, Errors: []string{"error"},
 	}
 	before := model.StatusReport{Tools: []model.ToolSummary{removed, unchanged, oldTool}}
 	after := model.StatusReport{Tools: []model.ToolSummary{newTool, added, unchanged}}
@@ -101,7 +102,7 @@ func TestDiffSnapshotsChangesSortedByToolID(t *testing.T) {
 		{ToolID: "aws", ChangeType: model.SnapshotChangeAdded, After: &added},
 		{
 			ToolID: "kubectl", ChangeType: model.SnapshotChangeChanged, Before: &oldTool, After: &newTool,
-			Fields: []string{"display_name", "category", "installed", "install_path", "configured_state", "configured", "capabilities", "current", "warnings", "errors"},
+			Fields: []string{"display_name", "category", "installed", "install_path", "configured_state", "configured", "credential_storage", "capabilities", "current", "warnings", "errors"},
 		},
 		{ToolID: "rg", ChangeType: model.SnapshotChangeRemoved, Before: &removed},
 	}
@@ -448,17 +449,18 @@ func TestDiffSnapshotsIndexesDuplicateIDsLastWins(t *testing.T) {
 func TestDiffSnapshotsReportsPerFieldChanges(t *testing.T) {
 	base := func() model.ToolSummary {
 		return model.ToolSummary{
-			ID:              "gh",
-			DisplayName:     "GitHub CLI",
-			Category:        "vcs",
-			Installed:       true,
-			InstallPath:     "/usr/local/bin/gh",
-			ConfiguredState: model.ConfiguredYes,
-			Configured:      true,
-			Capabilities:    model.Capability{HasContexts: true, CanSwitch: true},
-			Current:         map[string]string{"account": "oldwinter"},
-			Warnings:        []string{"token expires soon"},
-			Errors:          []string{"rate limit seen earlier"},
+			ID:                "gh",
+			DisplayName:       "GitHub CLI",
+			Category:          "vcs",
+			Installed:         true,
+			InstallPath:       "/usr/local/bin/gh",
+			ConfiguredState:   model.ConfiguredYes,
+			Configured:        true,
+			CredentialStorage: model.CredentialStorageKeychain,
+			Capabilities:      model.Capability{HasContexts: true, CanSwitch: true},
+			Current:           map[string]string{"account": "oldwinter"},
+			Warnings:          []string{"token expires soon"},
+			Errors:            []string{"rate limit seen earlier"},
 		}
 	}
 	tests := []struct {
@@ -472,6 +474,7 @@ func TestDiffSnapshotsReportsPerFieldChanges(t *testing.T) {
 		{name: "install_path", mutate: func(s *model.ToolSummary) { s.InstallPath = "/opt/homebrew/bin/gh" }, fields: []string{"install_path"}},
 		{name: "configured_state", mutate: func(s *model.ToolSummary) { s.ConfiguredState = model.ConfiguredNo }, fields: []string{"configured_state"}},
 		{name: "configured", mutate: func(s *model.ToolSummary) { s.Configured = false }, fields: []string{"configured"}},
+		{name: "credential_storage", mutate: func(s *model.ToolSummary) { s.CredentialStorage = model.CredentialStorageFile }, fields: []string{"credential_storage"}},
 		{name: "capabilities", mutate: func(s *model.ToolSummary) { s.Capabilities.CanSwitch = false }, fields: []string{"capabilities"}},
 		{name: "current", mutate: func(s *model.ToolSummary) { s.Current["account"] = "someone-else" }, fields: []string{"current"}},
 		{name: "warnings", mutate: func(s *model.ToolSummary) { s.Warnings = []string{"different warning"} }, fields: []string{"warnings"}},
