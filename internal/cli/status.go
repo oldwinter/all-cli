@@ -49,6 +49,7 @@ func newStatusCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	var installedOnly bool
 	var missingOnly bool
 	var unconfiguredOnly bool
+	var healthyOnly bool
 	var exitCode bool
 
 	cmd := &cobra.Command{
@@ -57,9 +58,10 @@ func newStatusCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 		Long: `Evaluates each tracked tool in the built-in registry: installation path,
 configuration state, capabilities, and optional current context snapshot.
 
-When not using --json, --ids, --summary-only, --quiet, or --no-progress, a progress indicator may be shown on stderr while tools are checked.
+When not using --json, --ids, --summary-only, --quiet, --healthy-only, or --no-progress, a progress indicator may be shown on stderr while tools are checked.
 Use --ids to print one checked tool ID per line. --json takes precedence over --ids.
 Use --summary-only to print just the one-line summary count without tables or warning details.
+Use --healthy-only to show only installed tools without configuration issues, warnings, or errors.
 Use --exit-code to return status 1 when any displayed tool needs attention, using the
 same criteria as --quiet. Combine it with --summary-only for a one-line health gate.
 Because the default inventory includes every tracked tool, pair --exit-code with
@@ -71,6 +73,7 @@ Because the default inventory includes every tracked tool, pair --exit-code with
   all-cli status --missing-only --ids
   all-cli status --sort attention
   all-cli status --unconfigured-only --ids
+  all-cli status --healthy-only --ids
   all-cli status --summary-only
   all-cli status --summary-only --exit-code
   all-cli status --tools kubectl,docker --exit-code
@@ -96,7 +99,7 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 			}
 
 			var spinner *progressSpinner
-			if !opts.JSON && !ids && !summaryOnly && !opts.NoProgress && !quiet && showStatusSpinner() {
+			if shouldShowStatusSpinner(opts, ids, summaryOnly, quiet, healthyOnly) {
 				spinner = newProgressSpinner(cmd.ErrOrStderr(), len(reg))
 				spinner.Start()
 			}
@@ -111,7 +114,7 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 
 			// Diagnostics describe the full evaluation, not the rendered subset.
 			// Generating them after filtering --installed-only / --missing-only /
-			// --quiet / --unconfigured-only silently dropped almost every
+			// --quiet / --unconfigured-only / --healthy-only silently dropped almost every
 			// diagnostic: the filtered-out tools are exactly the ones that carry
 			// "not installed" and "unconfigured" findings, so a caller asking
 			// "what is wrong with what I have installed" received a near-empty,
@@ -121,24 +124,10 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 				diagnostics = diag.Generate(report, diag.Options{Profile: diag.ProfileAgent}).Diagnostics
 			}
 
-			report.Tools = filterStatusTools(report.Tools, installedOnly, missingOnly, quiet, unconfiguredOnly)
+			report.Tools = filterStatusTools(report.Tools, installedOnly, missingOnly, quiet, unconfiguredOnly, healthyOnly)
 
-			if opts.JSON {
-				report.Diagnostics = diagnostics
-				if err := output.PrintJSON(cmd.OutOrStdout(), report); err != nil {
-					return err
-				}
-			} else if ids {
-				if err := printStatusIDs(cmd, report.Tools); err != nil {
-					return err
-				}
-			} else if summaryOnly {
-				output.PrintStatusSummary(cmd.OutOrStdout(), report)
-			} else {
-				output.PrintStatusTableWithOptions(cmd.OutOrStdout(), report, output.StatusTableOptions{
-					GroupBy: groupByValue,
-					SortBy:  sortByValue,
-				})
+			if err := printStatusReport(cmd, opts, report, diagnostics, ids, summaryOnly, groupByValue, sortByValue); err != nil {
+				return err
 			}
 			if exitCode && statusToolsNeedAttention(report.Tools) {
 				cmd.Root().SilenceErrors = true
@@ -158,11 +147,45 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 	cmd.Flags().BoolVar(&installedOnly, "installed-only", false, "Only show installed tools")
 	cmd.Flags().BoolVar(&missingOnly, "missing-only", false, "Only show tools that are not installed")
 	cmd.Flags().BoolVar(&unconfiguredOnly, "unconfigured-only", false, "Only show installed tools that are not configured")
+	cmd.Flags().BoolVar(&healthyOnly, "healthy-only", false, "Only show installed tools without configuration issues, warnings, or errors")
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "Return status 1 when any displayed tool needs attention")
 	cmd.MarkFlagsMutuallyExclusive("installed-only", "missing-only")
 	cmd.MarkFlagsMutuallyExclusive("unconfigured-only", "missing-only")
+	cmd.MarkFlagsMutuallyExclusive("healthy-only", "missing-only")
+	cmd.MarkFlagsMutuallyExclusive("healthy-only", "unconfigured-only")
+	cmd.MarkFlagsMutuallyExclusive("healthy-only", "quiet")
 	cmd.MarkFlagsMutuallyExclusive("ids", "summary-only")
 	return cmd
+}
+
+func shouldShowStatusSpinner(opts *rootOptions, ids, summaryOnly, quiet, healthyOnly bool) bool {
+	return !opts.JSON && !ids && !summaryOnly && !opts.NoProgress && !quiet && !healthyOnly && showStatusSpinner()
+}
+
+func printStatusReport(
+	cmd *cobra.Command,
+	opts *rootOptions,
+	report model.StatusReport,
+	diagnostics []model.DiagnosticItem,
+	ids, summaryOnly bool,
+	groupByValue, sortByValue string,
+) error {
+	switch {
+	case opts.JSON:
+		report.Diagnostics = diagnostics
+		return output.PrintJSON(cmd.OutOrStdout(), report)
+	case ids:
+		return printStatusIDs(cmd, report.Tools)
+	case summaryOnly:
+		output.PrintStatusSummary(cmd.OutOrStdout(), report)
+		return nil
+	default:
+		output.PrintStatusTableWithOptions(cmd.OutOrStdout(), report, output.StatusTableOptions{
+			GroupBy: groupByValue,
+			SortBy:  sortByValue,
+		})
+		return nil
+	}
 }
 
 func printStatusIDs(cmd *cobra.Command, toolsList []model.ToolSummary) error {
@@ -174,7 +197,7 @@ func printStatusIDs(cmd *cobra.Command, toolsList []model.ToolSummary) error {
 	return nil
 }
 
-func filterStatusTools(toolsList []model.ToolSummary, installedOnly, missingOnly, quiet, unconfiguredOnly bool) []model.ToolSummary {
+func filterStatusTools(toolsList []model.ToolSummary, installedOnly, missingOnly, quiet, unconfiguredOnly, healthyOnly bool) []model.ToolSummary {
 	// Allocate rather than reusing toolsList[:0]: the function reads as a pure
 	// filter, and overwriting the caller's backing array would corrupt any
 	// caller that keeps the original slice.
@@ -190,6 +213,9 @@ func filterStatusTools(toolsList []model.ToolSummary, installedOnly, missingOnly
 			continue
 		}
 		if quiet && !toolNeedsAttention(tool) {
+			continue
+		}
+		if healthyOnly && toolNeedsAttention(tool) {
 			continue
 		}
 		filtered = append(filtered, tool)

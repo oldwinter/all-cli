@@ -200,6 +200,7 @@ all-cli status --categories ai,cloud
 all-cli status --categories ai --missing-only
 all-cli status --missing-only --ids
 all-cli status --unconfigured-only --ids
+all-cli status --healthy-only --ids
 all-cli status --group-by none
 all-cli status --sort tool-desc
 all-cli status --sort category-desc
@@ -226,7 +227,7 @@ report takes precedence.
 Add `--exit-code` when a script or CI job should return status 1 if any displayed
 tool needs attention (not installed, unconfigured, or carrying warnings/errors).
 The report is still printed. The exit code follows the filtered rows, so `--tools`,
-`--installed-only`, or `--quiet` narrow what counts. Pair it with `--summary-only`
+`--installed-only`, `--healthy-only`, or `--quiet` narrow what counts. Pair it with `--summary-only`
 for a one-line health gate:
 
 ```bash
@@ -259,6 +260,10 @@ every status table.
 Use `--unconfigured-only` for the complementary setup checklist: installed tools that
 report no configuration (the ones waiting for a login or init step). It composes with
 `--ids` for scripting and is mutually exclusive with `--missing-only`.
+
+Use `--healthy-only` to show only installed tools with no configuration issues, warnings,
+or errors. It is useful for a quick clean inventory or a pipe-ready health list, and can
+be combined with `--categories`, `--tools`, `--summary-only`, or `--ids`.
 
 ### Current contexts at a glance
 
@@ -529,6 +534,18 @@ criteria, context capabilities, and agent actions without running the tool:
 ```bash
 all-cli describe kubectl
 all-cli describe kubectl --json
+```
+
+When the tool has dedicated `all-cli` subcommands, `describe` lists them using the
+same command tree the CLI runs, so discovery and the next command stay in sync:
+
+```text
+all-cli commands:
+  all-cli kubectl current                Show current kubectl context and namespace
+  all-cli kubectl list                   List kubeconfig contexts
+  all-cli kubectl namespace <namespace>  Set default namespace for the current kubectl context
+  all-cli kubectl status                 Show kubectl status and current context
+  all-cli kubectl use <context>          Switch current kubectl context (and optionally set namespace for it)
 ```
 
 If a tool ID is misspelled, `describe` and every `--tools` filter suggest a

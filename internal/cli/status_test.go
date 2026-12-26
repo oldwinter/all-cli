@@ -125,7 +125,7 @@ func TestToolNeedsAttentionMatchesQuietFilter(t *testing.T) {
 	}
 
 	for _, tool := range toolsList {
-		quietKept := len(filterStatusTools([]model.ToolSummary{tool}, false, false, true, false)) == 1
+		quietKept := len(filterStatusTools([]model.ToolSummary{tool}, false, false, true, false, false)) == 1
 		if quietKept != toolNeedsAttention(tool) {
 			t.Fatalf("%s: quiet filter kept=%v, needsAttention=%v", tool.ID, quietKept, toolNeedsAttention(tool))
 		}
