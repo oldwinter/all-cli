@@ -36,6 +36,7 @@ release:
 
 brews:
   - name: all-cli
+    skip_upload: auto
     description: "Inspect and manage common CLI tool contexts"
     homepage: "https://github.com/oldwinter/all-cli"
     directory: Formula
