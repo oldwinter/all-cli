@@ -122,3 +122,58 @@ func TestAdapterFallbackWhenMagpieDataFailsAndEmptyOutput(t *testing.T) {
 		t.Fatalf("timeout err = %v, want context.DeadlineExceeded", err)
 	}
 }
+
+type countingFakeRunner struct {
+	calls int
+}
+
+func (c *countingFakeRunner) Run(_ context.Context, _ string, _ ...string) execx.CmdResult {
+	c.calls++
+	return execx.CmdResult{}
+}
+
+func TestAdapterOfflineSkipsRunnerAndAbbreviatesHome(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "magpie")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "providers.json"), []byte(`{"apiKey":"sk-SECRET"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &countingFakeRunner{}
+	a := Adapter{
+		runner:      runner,
+		configDirs:  func() ([]string, error) { return []string{dir}, nil },
+		lookupEnv:   func(string) (string, bool) { return "", false },
+		userHomeDir: func() (string, error) { return home, nil },
+	}
+
+	state, warnings, errs := a.OfflineConfigured()
+	if state != model.ConfiguredYes || len(errs) != 0 || len(warnings) != 1 || warnings[0] != OfflineSkippedWarning {
+		t.Fatalf("OfflineConfigured() = %q, %v, %v", state, warnings, errs)
+	}
+	cur, warnings, errs := a.OfflineCurrent()
+	if len(errs) != 0 || len(warnings) != 1 {
+		t.Fatalf("OfflineCurrent() warnings=%v errs=%v", warnings, errs)
+	}
+	wantDir := filepath.Join("~", ".config", "magpie")
+	if cur["config_dir"] != wantDir || cur["providers_configured"] != "yes" {
+		t.Fatalf("OfflineCurrent() = %#v, want config_dir=%q", cur, wantDir)
+	}
+	if runner.calls != 0 {
+		t.Fatalf("offline mode called runner %d times, want 0", runner.calls)
+	}
+
+	missing := Adapter{
+		runner:     runner,
+		configDirs: func() ([]string, error) { return []string{filepath.Join(home, "missing")}, nil },
+		lookupEnv:  func(string) (string, bool) { return "", false },
+	}
+	if s, _, _ := missing.OfflineConfigured(); s != model.ConfiguredUnknown {
+		t.Fatalf("missing OfflineConfigured() = %q, want unknown", s)
+	}
+}

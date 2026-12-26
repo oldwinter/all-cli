@@ -1,6 +1,10 @@
 package execx
 
-import "strings"
+import (
+	"os"
+	"runtime"
+	"strings"
+)
 
 // ErrMessage extracts a human-readable error string from a CmdResult.
 // It prefers trimmed Stderr, then falls back to Err.Error().
@@ -30,4 +34,32 @@ func FirstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// AbbreviateHome replaces the current user's home directory prefix in path with "~".
+func AbbreviateHome(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return AbbreviateHomeDir(path, home)
+}
+
+// AbbreviateHomeDir replaces a leading home directory prefix in path with "~".
+func AbbreviateHomeDir(path, home string) string {
+	p := strings.TrimSpace(path)
+	h := strings.TrimRight(strings.TrimSpace(home), `/\`)
+	if p == "" || h == "" {
+		return p
+	}
+	if p == h || (runtime.GOOS == "windows" && strings.EqualFold(p, h)) {
+		return "~"
+	}
+	if len(p) > len(h) && (p[len(h)] == '/' || p[len(h)] == '\\') {
+		prefix := p[:len(h)]
+		if prefix == h || (runtime.GOOS == "windows" && strings.EqualFold(prefix, h)) {
+			return "~" + p[len(h):]
+		}
+	}
+	return p
 }

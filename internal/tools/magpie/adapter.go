@@ -12,19 +12,23 @@ import (
 	"github.com/oldwinter/all-cli/internal/model"
 )
 
+const OfflineSkippedWarning = model.OfflineSkippedWarning
+
 // Adapter inspects Magpie's local data directory and file presence without ever reading key files.
 type Adapter struct {
-	runner     execx.Runner
-	configDirs func() ([]string, error)
-	lookupEnv  func(string) (string, bool)
+	runner      execx.Runner
+	configDirs  func() ([]string, error)
+	lookupEnv   func(string) (string, bool)
+	userHomeDir func() (string, error)
 }
 
 // New returns a Magpie adapter backed by runner and standard OS config paths.
 func New(runner execx.Runner) Adapter {
 	return Adapter{
-		runner:     runner,
-		configDirs: ConfigDirs,
-		lookupEnv:  os.LookupEnv,
+		runner:      runner,
+		configDirs:  ConfigDirs,
+		lookupEnv:   os.LookupEnv,
+		userHomeDir: os.UserHomeDir,
 	}
 }
 
@@ -88,12 +92,31 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 	if err != nil {
 		return nil, warnings, errs, err
 	}
+	return a.infoToMap(info), warnings, errs, nil
+}
+
+// OfflineConfigured checks only local Magpie config file presence without shelling out.
+func (a Adapter) OfflineConfigured() (model.ConfiguredState, []string, []string) {
+	warnings := []string{OfflineSkippedWarning}
+	if a.inspectLocal().Configured {
+		return model.ConfiguredYes, warnings, nil
+	}
+	return model.ConfiguredUnknown, warnings, nil
+}
+
+// OfflineCurrent returns local Magpie config metadata without shelling out or reading secrets.
+func (a Adapter) OfflineCurrent() (map[string]string, []string, []string) {
+	warnings := []string{OfflineSkippedWarning}
+	return a.infoToMap(a.inspectLocal()), warnings, nil
+}
+
+func (a Adapter) infoToMap(info Info) map[string]string {
 	if !info.Configured && info.ConfigDir == "" && info.GatewayAddr == "" {
-		return nil, warnings, errs, nil
+		return nil
 	}
 	cur := map[string]string{}
 	if info.ConfigDir != "" {
-		cur["config_dir"] = info.ConfigDir
+		cur["config_dir"] = a.abbreviateHome(info.ConfigDir)
 		cur["providers_configured"] = yesNo(info.ProvidersConfigured)
 		cur["settings_present"] = yesNo(info.SettingsPresent)
 	}
@@ -101,9 +124,39 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 		cur["gateway_addr"] = info.GatewayAddr
 	}
 	if len(cur) == 0 {
-		return nil, warnings, errs, nil
+		return nil
 	}
-	return cur, warnings, errs, nil
+	return cur
+}
+
+func (a Adapter) inspectLocal() Info {
+	return a.buildInfo(a.findConfigDir())
+}
+
+func (a Adapter) buildInfo(dir string) Info {
+	info := Info{
+		ConfigDir:   dir,
+		GatewayAddr: a.gatewayAddrEnv(),
+	}
+	if dir != "" {
+		info.ProvidersConfigured = fileExists(filepath.Join(dir, "providers.json"))
+		info.SettingsPresent = fileExists(filepath.Join(dir, "settings.json"))
+		info.ProfilesPresent = fileExists(filepath.Join(dir, "profiles.json"))
+		info.Configured = info.ProvidersConfigured || info.SettingsPresent || info.ProfilesPresent
+	}
+	return info
+}
+
+func (a Adapter) abbreviateHome(path string) string {
+	homeFn := a.userHomeDir
+	if homeFn == nil {
+		homeFn = os.UserHomeDir
+	}
+	home, err := homeFn()
+	if err != nil {
+		return path
+	}
+	return execx.AbbreviateHomeDir(path, home)
 }
 
 // CredentialStorage detects whether Magpie stores provider credentials in a local file.
@@ -134,17 +187,7 @@ func (a Adapter) Inspect(ctx context.Context) (Info, []string, []string, error) 
 		dir = a.findConfigDir()
 	}
 
-	info := Info{
-		ConfigDir:   dir,
-		GatewayAddr: a.gatewayAddrEnv(),
-	}
-	if dir != "" {
-		info.ProvidersConfigured = fileExists(filepath.Join(dir, "providers.json"))
-		info.SettingsPresent = fileExists(filepath.Join(dir, "settings.json"))
-		info.ProfilesPresent = fileExists(filepath.Join(dir, "profiles.json"))
-		info.Configured = info.ProvidersConfigured || info.SettingsPresent || info.ProfilesPresent
-	}
-	return info, nil, nil, nil
+	return a.buildInfo(dir), nil, nil, nil
 }
 
 func (a Adapter) findConfigDir() string {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/model"
 )
 
@@ -25,6 +26,7 @@ type Info struct {
 type Adapter struct {
 	configCandidates func() ([]string, error)
 	environ          func() []string
+	userHomeDir      func() (string, error)
 }
 
 // New returns an rclone adapter using the standard OS config paths and environment.
@@ -32,6 +34,7 @@ func New() Adapter {
 	return Adapter{
 		configCandidates: ConfigCandidates,
 		environ:          os.Environ,
+		userHomeDir:      os.UserHomeDir,
 	}
 }
 
@@ -123,13 +126,13 @@ func (a Adapter) Inspect() (Info, []string, []string, error) {
 	return InspectIn(candidates)
 }
 
-// Configured reports whether a readable rclone configuration file exists on disk.
+// Configured reports whether a readable rclone config file or RCLONE_CONFIG_*_TYPE env remote exists.
 func (a Adapter) Configured(_ context.Context) (bool, []string, []string, error) {
 	info, warnings, errs, err := a.Inspect()
 	if err != nil {
 		return false, warnings, errs, err
 	}
-	return info.Found, warnings, errs, nil
+	return info.Found || len(a.envRemotes()) > 0, warnings, errs, nil
 }
 
 // Current returns non-secret rclone summary fields (config_path, remote_count, remotes).
@@ -138,21 +141,28 @@ func (a Adapter) Current(_ context.Context) (map[string]string, []string, []stri
 	if err != nil {
 		return nil, warnings, errs, err
 	}
-	if !info.Found {
+	envRemotes := a.envRemotes()
+	if !info.Found && len(envRemotes) == 0 {
 		return nil, warnings, errs, nil
 	}
 
-	cur := map[string]string{
-		"config_path": info.ConfigPath,
+	cur := map[string]string{}
+	if info.Found {
+		cur["config_path"] = a.abbreviateHome(info.ConfigPath)
 	}
 	if info.Encrypted {
 		warnings = append(warnings, "rclone config is encrypted; remote names unavailable")
+		if len(envRemotes) > 0 {
+			cur["remote_count"] = strconv.Itoa(len(envRemotes))
+			cur["remotes"] = strings.Join(envRemotes, ",")
+		}
 		return cur, warnings, errs, nil
 	}
 
-	cur["remote_count"] = strconv.Itoa(len(info.Remotes))
-	if len(info.Remotes) > 0 {
-		cur["remotes"] = strings.Join(info.Remotes, ",")
+	remotes := mergeSortedUnique(info.Remotes, envRemotes)
+	cur["remote_count"] = strconv.Itoa(len(remotes))
+	if len(remotes) > 0 {
+		cur["remotes"] = strings.Join(remotes, ",")
 	} else {
 		warnings = append(warnings, "rclone config file contains no remotes")
 	}
@@ -160,25 +170,75 @@ func (a Adapter) Current(_ context.Context) (map[string]string, []string, []stri
 }
 
 // CredentialStorage returns where rclone credentials are stored without reading values.
+// Environment-configured remotes take precedence over config files, matching other adapters.
 func (a Adapter) CredentialStorage() model.CredentialStorageKind {
+	if len(a.envRemotes()) > 0 {
+		return model.CredentialStorageEnv
+	}
 	info, _, _, err := a.Inspect()
 	if err == nil && info.Found {
 		return model.CredentialStorageFile
 	}
+	return model.CredentialStorageUnknown
+}
+
+// envRemotes extracts remote names from RCLONE_CONFIG_<NAME>_TYPE env var names.
+// Only checks that the _TYPE variable is non-empty; secret env vars are never inspected.
+func (a Adapter) envRemotes() []string {
 	environFn := a.environ
 	if environFn == nil {
 		environFn = os.Environ
 	}
+	seen := map[string]bool{}
+	var out []string
 	for _, entry := range environFn() {
 		key, val, ok := strings.Cut(entry, "=")
 		if !ok || strings.TrimSpace(val) == "" {
 			continue
 		}
-		if strings.HasPrefix(key, "RCLONE_CONFIG_") && strings.HasSuffix(key, "_TYPE") {
-			return model.CredentialStorageEnv
+		if !strings.HasPrefix(key, "RCLONE_CONFIG_") || !strings.HasSuffix(key, "_TYPE") {
+			continue
+		}
+		name := strings.TrimPrefix(key, "RCLONE_CONFIG_")
+		name = strings.TrimSuffix(name, "_TYPE")
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (a Adapter) abbreviateHome(path string) string {
+	homeFn := a.userHomeDir
+	if homeFn == nil {
+		homeFn = os.UserHomeDir
+	}
+	home, err := homeFn()
+	if err != nil {
+		return path
+	}
+	return execx.AbbreviateHomeDir(path, home)
+}
+
+func mergeSortedUnique(groups ...[]string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, group := range groups {
+		for _, item := range group {
+			item = strings.TrimSpace(item)
+			if item == "" || seen[item] {
+				continue
+			}
+			seen[item] = true
+			out = append(out, item)
 		}
 	}
-	return model.CredentialStorageUnknown
+	sort.Strings(out)
+	return out
 }
 
 // parseRemoteNames extracts only INI [section] headers from path.

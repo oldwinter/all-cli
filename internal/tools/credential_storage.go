@@ -164,8 +164,10 @@ func glabCredentialStorage(env localProbeEnv) model.CredentialStorageKind {
 	if info.HasEnvToken {
 		return model.CredentialStorageEnv
 	}
-	if info.HasConfigFile {
-		return model.CredentialStorageFile
+	for _, entry := range info.Hosts {
+		if entry.HasToken {
+			return model.CredentialStorageFile
+		}
 	}
 	return model.CredentialStorageUnknown
 }

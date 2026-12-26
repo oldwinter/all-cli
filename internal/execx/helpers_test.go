@@ -61,3 +61,32 @@ func TestFirstNonEmpty(t *testing.T) {
 		}
 	}
 }
+
+func TestAbbreviateHomeDir(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		path string
+		home string
+		want string
+	}{
+		{name: "posix subpath", path: "/Users/alice/.config/herdr/config.toml", home: "/Users/alice", want: "~/.config/herdr/config.toml"},
+		{name: "posix trailing slash home", path: "/Users/alice/.orca", home: "/Users/alice/", want: "~/.orca"},
+		{name: "exact home", path: "/Users/alice", home: "/Users/alice", want: "~"},
+		{name: "non-boundary prefix unchanged", path: "/Users/alice-two/.orca", home: "/Users/alice", want: "/Users/alice-two/.orca"},
+		{name: "outside home unchanged", path: "/tmp/work/rclone.conf", home: "/Users/alice", want: "/tmp/work/rclone.conf"},
+		{name: "windows subpath", path: `C:\Users\alice\AppData\Roaming\rclone\rclone.conf`, home: `C:\Users\alice`, want: `~\AppData\Roaming\rclone\rclone.conf`},
+		{name: "empty path", path: "", home: "/Users/alice", want: ""},
+		{name: "empty home", path: "/Users/alice/.orca", home: "", want: "/Users/alice/.orca"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := AbbreviateHomeDir(tt.path, tt.home); got != tt.want {
+				t.Fatalf("AbbreviateHomeDir(%q, %q) = %q, want %q", tt.path, tt.home, got, tt.want)
+			}
+		})
+	}
+}

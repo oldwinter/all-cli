@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/oldwinter/all-cli/internal/execx"
+	"github.com/oldwinter/all-cli/internal/model"
 )
 
 type fakeRunner struct {
@@ -126,5 +127,58 @@ func TestAdapterHandlesEmptyFallbackAndErrors(t *testing.T) {
 	_, _, _, err = timedOut.Configured(context.Background())
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timeout err = %v, want context.DeadlineExceeded", err)
+	}
+}
+
+type countingFakeRunner struct {
+	calls int
+}
+
+func (c *countingFakeRunner) Run(_ context.Context, _ string, _ ...string) execx.CmdResult {
+	c.calls++
+	return execx.CmdResult{}
+}
+
+func TestAdapterOfflineSkipsRunnerAndAbbreviatesHome(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, ".config", "herdr", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte("channel = \"stable\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &countingFakeRunner{}
+	a := Adapter{
+		runner:           runner,
+		configCandidates: func() ([]string, error) { return []string{cfgPath}, nil },
+		userHomeDir:      func() (string, error) { return home, nil },
+	}
+
+	state, warnings, errs := a.OfflineConfigured()
+	if state != model.ConfiguredYes || len(errs) != 0 || len(warnings) != 1 || warnings[0] != OfflineSkippedWarning {
+		t.Fatalf("OfflineConfigured() = %q, %v, %v", state, warnings, errs)
+	}
+	cur, warnings, errs := a.OfflineCurrent()
+	if len(errs) != 0 || len(warnings) != 1 {
+		t.Fatalf("OfflineCurrent() warnings=%v errs=%v", warnings, errs)
+	}
+	wantPath := filepath.Join("~", ".config", "herdr", "config.toml")
+	if cur["config_path"] != wantPath {
+		t.Fatalf("OfflineCurrent() = %#v, want config_path=%q", cur, wantPath)
+	}
+	if runner.calls != 0 {
+		t.Fatalf("offline mode called runner %d times, want 0", runner.calls)
+	}
+
+	missing := Adapter{
+		runner:           runner,
+		configCandidates: func() ([]string, error) { return []string{filepath.Join(home, "missing.toml")}, nil },
+	}
+	if s, _, _ := missing.OfflineConfigured(); s != model.ConfiguredUnknown {
+		t.Fatalf("missing OfflineConfigured() = %q, want unknown", s)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/model"
 	"github.com/oldwinter/all-cli/internal/output"
+	"github.com/oldwinter/all-cli/internal/tools"
 	"github.com/oldwinter/all-cli/internal/tools/gh"
 	"github.com/spf13/cobra"
 )
@@ -38,16 +39,26 @@ func newGHStatusCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			a := gh.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
-			st, warnings, errs, err := a.Status(ctx)
-			if err != nil {
-				errs = append(errs, err.Error())
+			var st gh.Status
+			var warnings, errs []string
+			if opts.offline() {
+				st, warnings, errs = tools.GHOfflineStatus()
+			} else {
+				a := gh.New(execx.TimeoutRunner{Runner: runner, Timeout: opts.Timeout})
+				var err error
+				st, warnings, errs, err = a.Status(ctx)
+				if err != nil {
+					errs = append(errs, err.Error())
+				}
 			}
 
 			if opts.JSON {
 				return output.PrintJSON(cmd.OutOrStdout(), ghStatusOutput{Hosts: st.Hosts, Warnings: warnings, Errors: errs})
 			}
 
+			for _, w := range warnings {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
+			}
 			for _, e := range errs {
 				fmt.Fprintf(cmd.ErrOrStderr(), "error: %s\n", e)
 			}

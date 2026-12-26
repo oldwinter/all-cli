@@ -267,3 +267,33 @@ func TestPrintStatusTable_SeparatesSummaryWithBlankLine(t *testing.T) {
 		t.Fatalf("expected blank line before table summary %q, got %q", want, got)
 	}
 }
+
+func TestPrintStatusSummary_OfflineConfiguredOnlyWarningNotCountedAsAttention(t *testing.T) {
+	report := model.StatusReport{
+		Tools: []model.ToolSummary{
+			{
+				ID:              "gh",
+				Category:        "code",
+				Installed:       true,
+				ConfiguredState: model.ConfiguredYes,
+				Configured:      true,
+				Warnings:        []string{model.OfflineSkippedWarning},
+			},
+			{
+				ID:              "vercel",
+				Category:        "cloud",
+				Installed:       true,
+				ConfiguredState: model.ConfiguredUnknown,
+				Warnings:        []string{model.OfflineSkippedWarning},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	PrintStatusSummary(&buf, report)
+
+	want := "Summary: 2 tools, 2 installed, 1 need attention\n"
+	if buf.String() != want {
+		t.Fatalf("got %q, want %q", buf.String(), want)
+	}
+}

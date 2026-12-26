@@ -11,12 +11,16 @@ import (
 	"strings"
 
 	"github.com/oldwinter/all-cli/internal/execx"
+	"github.com/oldwinter/all-cli/internal/model"
 )
+
+const OfflineSkippedWarning = model.OfflineSkippedWarning
 
 // Adapter inspects Herdr's local client/server status and config presence.
 type Adapter struct {
 	runner           execx.Runner
 	configCandidates func() ([]string, error)
+	userHomeDir      func() (string, error)
 }
 
 // New returns a Herdr adapter backed by runner and standard OS config paths.
@@ -24,6 +28,7 @@ func New(runner execx.Runner) Adapter {
 	return Adapter{
 		runner:           runner,
 		configCandidates: ConfigCandidates,
+		userHomeDir:      os.UserHomeDir,
 	}
 }
 
@@ -115,12 +120,42 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 		cur["session"] = info.Session
 	}
 	if info.ConfigPath != "" {
-		cur["config_path"] = info.ConfigPath
+		cur["config_path"] = a.abbreviateHome(info.ConfigPath)
 	}
 	if len(cur) == 0 {
 		return nil, warnings, errs, nil
 	}
 	return cur, warnings, errs, nil
+}
+
+// OfflineConfigured checks only local config.toml existence without shelling out.
+func (a Adapter) OfflineConfigured() (model.ConfiguredState, []string, []string) {
+	warnings := []string{OfflineSkippedWarning}
+	if a.findConfigPath() != "" {
+		return model.ConfiguredYes, warnings, nil
+	}
+	return model.ConfiguredUnknown, warnings, nil
+}
+
+// OfflineCurrent returns local Herdr config_path metadata without shelling out.
+func (a Adapter) OfflineCurrent() (map[string]string, []string, []string) {
+	warnings := []string{OfflineSkippedWarning}
+	if path := a.findConfigPath(); path != "" {
+		return map[string]string{"config_path": a.abbreviateHome(path)}, warnings, nil
+	}
+	return nil, warnings, nil
+}
+
+func (a Adapter) abbreviateHome(path string) string {
+	homeFn := a.userHomeDir
+	if homeFn == nil {
+		homeFn = os.UserHomeDir
+	}
+	home, err := homeFn()
+	if err != nil {
+		return path
+	}
+	return execx.AbbreviateHomeDir(path, home)
 }
 
 // Inspect queries `herdr status --json` and checks config.toml existence.

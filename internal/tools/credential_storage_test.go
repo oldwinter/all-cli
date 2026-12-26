@@ -162,9 +162,14 @@ func TestGLabAndArgoCDCredentialStorage(t *testing.T) {
 		if got := glabCredentialStorage(testProbeEnv(t, map[string]string{"GITLAB_TOKEN": "x"}, dir, dir)); got != model.CredentialStorageEnv {
 			t.Fatalf("glab env = %q", got)
 		}
-		writeTestFile(t, filepath.Join(dir, "config.yml"), "host: gitlab.com\n")
+		// Empty or host-only config.yml without token must not misreport file.
+		writeTestFile(t, filepath.Join(dir, "config.yml"), "host: gitlab.com\nhosts:\n  gitlab.com:\n    git_protocol: ssh\n")
+		if got := glabCredentialStorage(testProbeEnv(t, map[string]string{"GLAB_CONFIG_DIR": dir}, dir, dir)); got != model.CredentialStorageUnknown {
+			t.Fatalf("glab unauthenticated config.yml = %q, want unknown", got)
+		}
+		writeTestFile(t, filepath.Join(dir, "config.yml"), "host: gitlab.com\nhosts:\n  gitlab.com:\n    user: alice\n    token: glpat-secret\n")
 		if got := glabCredentialStorage(testProbeEnv(t, map[string]string{"GLAB_CONFIG_DIR": dir}, dir, dir)); got != model.CredentialStorageFile {
-			t.Fatalf("glab file = %q", got)
+			t.Fatalf("glab file = %q, want file", got)
 		}
 		if got := glabCredentialStorage(testProbeEnv(t, nil, t.TempDir(), t.TempDir())); got != model.CredentialStorageUnknown {
 			t.Fatalf("glab unknown = %q", got)

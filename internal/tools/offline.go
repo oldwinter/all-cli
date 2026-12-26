@@ -8,11 +8,14 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/model"
+	"github.com/oldwinter/all-cli/internal/tools/gh"
+	"github.com/oldwinter/all-cli/internal/tools/glab"
 )
 
 // OfflineSkippedWarning is attached when --offline skips network verification.
-const OfflineSkippedWarning = "offline mode: skipped network verification"
+const OfflineSkippedWarning = model.OfflineSkippedWarning
 
 type localProbeEnv struct {
 	lookupEnv     func(string) (string, bool)
@@ -70,17 +73,24 @@ func (p *presentBool) UnmarshalJSON(data []byte) error {
 
 // --- gh local inspection ---
 
+type ghLocalHost struct {
+	ActiveUser  string
+	Users       []string
+	GitProtocol string
+	HasToken    bool
+}
+
 type ghLocalInfo struct {
 	HasEnvToken       bool
 	HasFileOAuthToken bool
 	HasHostsFile      bool
-	Hosts             map[string]string // host -> user (may be empty)
+	Hosts             map[string]ghLocalHost
 }
 
 func inspectGHLocal(env localProbeEnv) ghLocalInfo {
 	info := ghLocalInfo{
 		HasEnvToken: env.hasAnyNonEmptyEnv("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"),
-		Hosts:       map[string]string{},
+		Hosts:       map[string]ghLocalHost{},
 	}
 
 	for _, path := range ghHostsCandidates(env) {
@@ -145,7 +155,7 @@ func parseGHHostsFile(path string, info *ghLocalInfo) {
 			currentHost = parseYAMLSectionKey(trimmed)
 			if currentHost != "" {
 				if _, ok := info.Hosts[currentHost]; !ok {
-					info.Hosts[currentHost] = ""
+					info.Hosts[currentHost] = ghLocalHost{}
 				}
 			}
 			continue
@@ -163,6 +173,18 @@ func parseYAMLSectionKey(trimmed string) string {
 	return strings.Trim(strings.TrimSuffix(trimmed, ":"), `"'`)
 }
 
+func appendUniqueUser(users []string, login string) []string {
+	if login == "" {
+		return users
+	}
+	for _, existing := range users {
+		if existing == login {
+			return users
+		}
+	}
+	return append(users, login)
+}
+
 func applyGHHostLine(info *ghLocalInfo, host, trimmed string, indent int, inUsersBlock bool) bool {
 	key, val, ok := strings.Cut(trimmed, ":")
 	if !ok {
@@ -170,22 +192,30 @@ func applyGHHostLine(info *ghLocalInfo, host, trimmed string, indent int, inUser
 	}
 	key = strings.Trim(strings.TrimSpace(key), `"'`)
 	val = strings.Trim(strings.TrimSpace(val), `"'`)
+	entry := info.Hosts[host]
+	nextInUsers := inUsersBlock
 	switch {
 	case key == "users" && val == "":
-		return true
+		nextInUsers = true
 	case key == "oauth_token":
 		if val != "" {
 			info.HasFileOAuthToken = true
+			entry.HasToken = true
 		}
+	case key == "git_protocol" && val != "":
+		entry.GitProtocol = val
 	case key == "user" && val != "":
-		info.Hosts[host] = val
-		return false
+		entry.ActiveUser = val
+		entry.Users = appendUniqueUser(entry.Users, val)
+		nextInUsers = false
 	case inUsersBlock && indent >= 4 && strings.HasSuffix(trimmed, ":") && key != "":
-		if info.Hosts[host] == "" {
-			info.Hosts[host] = key
+		entry.Users = appendUniqueUser(entry.Users, key)
+		if entry.ActiveUser == "" {
+			entry.ActiveUser = key
 		}
 	}
-	return inUsersBlock
+	info.Hosts[host] = entry
+	return nextInUsers
 }
 
 func leadingSpaces(line string) int {
@@ -223,7 +253,7 @@ func ghOfflineCurrent(env localProbeEnv) (map[string]string, []string, []string)
 	}
 	host := pickPrimaryHostname(info.Hosts)
 	cur := map[string]string{"hostname": host}
-	if user := info.Hosts[host]; user != "" {
+	if user := info.Hosts[host].ActiveUser; user != "" {
 		cur["user"] = user
 	}
 	if len(info.Hosts) > 1 {
@@ -232,7 +262,79 @@ func ghOfflineCurrent(env localProbeEnv) (map[string]string, []string, []string)
 	return cur, warnings, nil
 }
 
-func pickPrimaryHostname(hosts map[string]string) string {
+// GHOfflineStatus constructs a gh.Status snapshot purely from local config and env presence.
+func GHOfflineStatus() (gh.Status, []string, []string) {
+	return ghOfflineStatus(defaultLocalProbeEnv())
+}
+
+func ghOfflineStatus(env localProbeEnv) (gh.Status, []string, []string) {
+	info := inspectGHLocal(env)
+	warnings := []string{OfflineSkippedWarning}
+	out := gh.Status{Hosts: []gh.Host{}}
+
+	if len(info.Hosts) == 0 {
+		if env.hasAnyNonEmptyEnv("GH_TOKEN", "GITHUB_TOKEN") {
+			out.Hosts = append(out.Hosts, gh.Host{
+				Hostname: "github.com",
+				Accounts: []gh.Account{{
+					Active:      true,
+					State:       "unknown",
+					TokenSource: "env",
+				}},
+			})
+		}
+		return out, warnings, nil
+	}
+
+	hostnames := make([]string, 0, len(info.Hosts))
+	for h := range info.Hosts {
+		hostnames = append(hostnames, h)
+	}
+	sort.Strings(hostnames)
+
+	for _, hostname := range hostnames {
+		entry := info.Hosts[hostname]
+		out.Hosts = append(out.Hosts, gh.Host{
+			Hostname: hostname,
+			Accounts: buildOfflineGHAccounts(entry, info.HasEnvToken),
+		})
+	}
+	return out, warnings, nil
+}
+
+func buildOfflineGHAccounts(entry ghLocalHost, hasEnvToken bool) []gh.Account {
+	tokenSource := "keyring"
+	if hasEnvToken {
+		tokenSource = "env"
+	} else if entry.HasToken {
+		tokenSource = "hosts.yml"
+	}
+	if len(entry.Users) == 0 {
+		return nil
+	}
+	users := append([]string(nil), entry.Users...)
+	sort.Slice(users, func(i, j int) bool {
+		iActive := users[i] == entry.ActiveUser
+		jActive := users[j] == entry.ActiveUser
+		if iActive != jActive {
+			return iActive
+		}
+		return users[i] < users[j]
+	})
+	accounts := make([]gh.Account, 0, len(users))
+	for _, login := range users {
+		accounts = append(accounts, gh.Account{
+			Login:       login,
+			Active:      login == entry.ActiveUser,
+			State:       "unknown",
+			GitProtocol: entry.GitProtocol,
+			TokenSource: tokenSource,
+		})
+	}
+	return accounts
+}
+
+func pickPrimaryHostname(hosts map[string]ghLocalHost) string {
 	if _, ok := hosts["github.com"]; ok {
 		return "github.com"
 	}
@@ -258,8 +360,10 @@ type glabLocalInfo struct {
 }
 
 type glabHostEntry struct {
-	User     string
-	HasToken bool
+	User        string
+	HasToken    bool
+	GitProtocol string
+	APIProtocol string
 }
 
 func inspectGLabLocal(env localProbeEnv) glabLocalInfo {
@@ -376,6 +480,10 @@ func applyGLabHostField(info *glabLocalInfo, host, trimmed string) {
 	switch key {
 	case "user":
 		entry.User = val
+	case "git_protocol":
+		entry.GitProtocol = val
+	case "api_protocol":
+		entry.APIProtocol = val
 	case "token", "oauth2_refresh_token":
 		if val != "" {
 			entry.HasToken = true
@@ -430,6 +538,49 @@ func glabOfflineCurrent(env localProbeEnv) (map[string]string, []string, []strin
 	return cur, warnings, nil
 }
 
+// GLabOfflineList constructs a glab.List snapshot purely from local config and env presence.
+func GLabOfflineList() (glab.List, []string, []string) {
+	return glabOfflineList(defaultLocalProbeEnv())
+}
+
+func glabOfflineList(env localProbeEnv) (glab.List, []string, []string) {
+	info := inspectGLabLocal(env)
+	warnings := []string{OfflineSkippedWarning}
+	instances := []glab.Instance{}
+
+	if len(info.Hosts) == 0 {
+		if info.HasEnvToken {
+			host := execx.FirstNonEmpty(info.EnvHost, info.GlobalHost, "gitlab.com")
+			instances = append(instances, glab.Instance{
+				Host:     host,
+				HasToken: true,
+				OK:       false,
+			})
+		}
+		return glab.List{Instances: instances}, warnings, nil
+	}
+
+	hosts := make([]string, 0, len(info.Hosts))
+	for h := range info.Hosts {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+
+	for _, host := range hosts {
+		entry := info.Hosts[host]
+		hasToken := entry.HasToken || (info.HasEnvToken && (info.EnvHost == "" || info.EnvHost == host))
+		instances = append(instances, glab.Instance{
+			Host:        host,
+			User:        entry.User,
+			GitProtocol: entry.GitProtocol,
+			APIProtocol: entry.APIProtocol,
+			HasToken:    hasToken,
+			OK:          false,
+		})
+	}
+	return glab.List{Instances: instances}, warnings, nil
+}
+
 // --- wrangler local inspection ---
 
 type wranglerLocalInfo struct {
@@ -468,7 +619,11 @@ func wranglerConfigCandidates(env localProbeEnv) []string {
 	if xdg := env.envValue("XDG_CONFIG_HOME"); xdg != "" {
 		add(filepath.Join(xdg, ".wrangler", "config", "default.toml"))
 	}
+	if appData := env.envValue("APPDATA"); appData != "" {
+		add(filepath.Join(appData, "xdg.config", ".wrangler", "config", "default.toml"))
+	}
 	if cfgDir, err := env.userConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
+		add(filepath.Join(cfgDir, "xdg.config", ".wrangler", "config", "default.toml"))
 		add(filepath.Join(cfgDir, ".wrangler", "config", "default.toml"))
 	}
 	if home, err := env.userHomeDir(); err == nil && strings.TrimSpace(home) != "" {
@@ -513,26 +668,30 @@ func inspectVercelLocal(env localProbeEnv) vercelLocalInfo {
 	info := vercelLocalInfo{
 		HasEnvToken: env.hasAnyNonEmptyEnv("VERCEL_TOKEN"),
 	}
-	for _, dir := range vercelConfigDirs(env) {
-		if !info.HasAuthFile && nonEmptyFileExists(filepath.Join(dir, "auth.json")) {
+	for _, authPath := range vercelAuthCandidates(env) {
+		if nonEmptyFileExists(authPath) {
 			info.HasAuthFile = true
+			break
 		}
-		if info.Scope == "" {
-			if data, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil {
-				var cfg struct {
-					CurrentTeam string `json:"currentTeam"`
-				}
-				if json.Unmarshal(data, &cfg) == nil {
-					info.Scope = strings.TrimSpace(cfg.CurrentTeam)
-				}
-			}
+	}
+	for _, cfgPath := range vercelConfigCandidates(env) {
+		data, err := os.ReadFile(cfgPath)
+		if err != nil {
+			continue
+		}
+		var cfg struct {
+			CurrentTeam string `json:"currentTeam"`
+		}
+		if json.Unmarshal(data, &cfg) == nil && strings.TrimSpace(cfg.CurrentTeam) != "" {
+			info.Scope = strings.TrimSpace(cfg.CurrentTeam)
+			break
 		}
 	}
 	return info
 }
 
-func vercelConfigDirs(env localProbeEnv) []string {
-	var dirs []string
+func vercelAuthCandidates(env localProbeEnv) []string {
+	var paths []string
 	seen := map[string]bool{}
 	add := func(p string) {
 		p = strings.TrimSpace(p)
@@ -540,22 +699,59 @@ func vercelConfigDirs(env localProbeEnv) []string {
 			return
 		}
 		seen[p] = true
-		dirs = append(dirs, p)
+		paths = append(paths, p)
 	}
 	if xdgData := env.envValue("XDG_DATA_HOME"); xdgData != "" {
-		add(filepath.Join(xdgData, "com.vercel.cli"))
+		add(filepath.Join(xdgData, "com.vercel.cli", "auth.json"))
 	}
 	if xdgCfg := env.envValue("XDG_CONFIG_HOME"); xdgCfg != "" {
-		add(filepath.Join(xdgCfg, "com.vercel.cli"))
+		add(filepath.Join(xdgCfg, "com.vercel.cli", "auth.json"))
+	}
+	if appData := env.envValue("APPDATA"); appData != "" {
+		add(filepath.Join(appData, "com.vercel.cli", "Data", "auth.json"))
+		add(filepath.Join(appData, "com.vercel.cli", "auth.json"))
 	}
 	if cfgDir, err := env.userConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
-		add(filepath.Join(cfgDir, "com.vercel.cli"))
+		add(filepath.Join(cfgDir, "com.vercel.cli", "Data", "auth.json"))
+		add(filepath.Join(cfgDir, "com.vercel.cli", "auth.json"))
 	}
 	if home, err := env.userHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		add(filepath.Join(home, ".local", "share", "com.vercel.cli"))
-		add(filepath.Join(home, ".config", "com.vercel.cli"))
+		add(filepath.Join(home, ".local", "share", "com.vercel.cli", "auth.json"))
+		add(filepath.Join(home, ".config", "com.vercel.cli", "auth.json"))
 	}
-	return dirs
+	return paths
+}
+
+func vercelConfigCandidates(env localProbeEnv) []string {
+	var paths []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		paths = append(paths, p)
+	}
+	if xdgCfg := env.envValue("XDG_CONFIG_HOME"); xdgCfg != "" {
+		add(filepath.Join(xdgCfg, "com.vercel.cli", "config.json"))
+	}
+	if xdgData := env.envValue("XDG_DATA_HOME"); xdgData != "" {
+		add(filepath.Join(xdgData, "com.vercel.cli", "config.json"))
+	}
+	if appData := env.envValue("APPDATA"); appData != "" {
+		add(filepath.Join(appData, "com.vercel.cli", "Config", "config.json"))
+		add(filepath.Join(appData, "com.vercel.cli", "config.json"))
+	}
+	if cfgDir, err := env.userConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
+		add(filepath.Join(cfgDir, "com.vercel.cli", "Config", "config.json"))
+		add(filepath.Join(cfgDir, "com.vercel.cli", "config.json"))
+	}
+	if home, err := env.userHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		add(filepath.Join(home, ".config", "com.vercel.cli", "config.json"))
+		add(filepath.Join(home, ".local", "share", "com.vercel.cli", "config.json"))
+	}
+	return paths
 }
 
 func vercelOfflineConfigured(env localProbeEnv) (model.ConfiguredState, []string, []string) {
@@ -732,7 +928,12 @@ func netlifyConfigCandidates(env localProbeEnv) []string {
 	if xdg := env.envValue("XDG_CONFIG_HOME"); xdg != "" {
 		add(filepath.Join(xdg, "netlify", "config.json"))
 	}
+	if appData := env.envValue("APPDATA"); appData != "" {
+		add(filepath.Join(appData, "netlify", "Config", "config.json"))
+		add(filepath.Join(appData, "netlify", "config.json"))
+	}
 	if cfgDir, err := env.userConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
+		add(filepath.Join(cfgDir, "netlify", "Config", "config.json"))
 		add(filepath.Join(cfgDir, "netlify", "config.json"))
 	}
 	if home, err := env.userHomeDir(); err == nil && strings.TrimSpace(home) != "" {

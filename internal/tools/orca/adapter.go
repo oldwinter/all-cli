@@ -14,19 +14,21 @@ import (
 	"github.com/oldwinter/all-cli/internal/model"
 )
 
-const OfflineSkippedWarning = "offline mode: skipped network verification"
+const OfflineSkippedWarning = model.OfflineSkippedWarning
 
 // Adapter inspects local Orca CLI state without modifying workspaces or sessions.
 type Adapter struct {
-	runner     execx.Runner
-	configDirs func() ([]string, error)
+	runner      execx.Runner
+	configDirs  func() ([]string, error)
+	userHomeDir func() (string, error)
 }
 
 // New returns an Orca adapter using runner and standard local config directories.
 func New(runner execx.Runner) Adapter {
 	return Adapter{
-		runner:     runner,
-		configDirs: ConfigDirs,
+		runner:      runner,
+		configDirs:  ConfigDirs,
+		userHomeDir: os.UserHomeDir,
 	}
 }
 
@@ -126,7 +128,7 @@ func (a Adapter) OfflineConfigured() (model.ConfiguredState, []string, []string)
 func (a Adapter) OfflineCurrent() (map[string]string, []string, []string) {
 	warnings := []string{OfflineSkippedWarning}
 	if dir := a.findLocalConfigDir(); dir != "" {
-		return map[string]string{"config_dir": dir}, warnings, nil
+		return map[string]string{"config_dir": a.abbreviateHome(dir)}, warnings, nil
 	}
 	return nil, warnings, nil
 }
@@ -172,7 +174,7 @@ func (a Adapter) Status(ctx context.Context) (Info, []string, []string, error) {
 			Configured:   true,
 			RuntimeState: "stopped",
 			Reachable:    false,
-			ConfigDir:    dir,
+			ConfigDir:    a.abbreviateHome(dir),
 		}, []string{"orca runtime is not reachable; local config detected"}, nil, nil
 	}
 
@@ -201,6 +203,18 @@ func (a Adapter) findLocalConfigDir() string {
 		}
 	}
 	return ""
+}
+
+func (a Adapter) abbreviateHome(path string) string {
+	homeFn := a.userHomeDir
+	if homeFn == nil {
+		homeFn = os.UserHomeDir
+	}
+	home, err := homeFn()
+	if err != nil {
+		return path
+	}
+	return execx.AbbreviateHomeDir(path, home)
 }
 
 func infoToMap(info Info) map[string]string {

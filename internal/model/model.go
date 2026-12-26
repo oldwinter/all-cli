@@ -1,10 +1,16 @@
 // Package model defines shared types for tool status reporting.
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // SchemaVersionV01 is the current JSON schema version for status output.
 const SchemaVersionV01 = "v0.1"
+
+// OfflineSkippedWarning is attached when --offline skips network verification.
+const OfflineSkippedWarning = "offline mode: skipped network verification"
 
 // DiagnosticSchemaVersionV01 is the current JSON schema version for diagnostic output.
 const DiagnosticSchemaVersionV01 = "diagnostic-v0.1"
@@ -251,6 +257,23 @@ type UseResult struct {
 	ToolID  string            `json:"tool_id"`
 	Current map[string]string `json:"current,omitempty"`
 	Error   string            `json:"error,omitempty"`
+}
+
+// IsOnlyOfflineSkippedWarning reports whether warnings contains at least one
+// non-blank entry and every non-blank entry equals OfflineSkippedWarning.
+func IsOnlyOfflineSkippedWarning(warnings []string) bool {
+	sawOffline := false
+	for _, w := range warnings {
+		w = strings.TrimSpace(w)
+		if w == "" {
+			continue
+		}
+		if w != OfflineSkippedWarning {
+			return false
+		}
+		sawOffline = true
+	}
+	return sawOffline
 }
 
 // NewStatusReport creates a StatusReport pre-populated with the legend.

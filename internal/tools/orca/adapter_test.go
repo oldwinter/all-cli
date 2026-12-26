@@ -92,14 +92,19 @@ func TestAdapterFallsBackToLocalConfigWhenRuntimeStopped(t *testing.T) {
 func TestAdapterOfflineSkipsRunnerAndUsesLocalConfigDir(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
+	home := t.TempDir()
+	dir := filepath.Join(home, ".orca")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "host-installation.json"), []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runner := &fakeRunner{}
 	a := Adapter{
-		runner:     runner,
-		configDirs: func() ([]string, error) { return []string{dir}, nil },
+		runner:      runner,
+		configDirs:  func() ([]string, error) { return []string{dir}, nil },
+		userHomeDir: func() (string, error) { return home, nil },
 	}
 
 	state, warnings, errs := a.OfflineConfigured()
@@ -107,8 +112,9 @@ func TestAdapterOfflineSkipsRunnerAndUsesLocalConfigDir(t *testing.T) {
 		t.Fatalf("OfflineConfigured() = %q, %v, %v", state, warnings, errs)
 	}
 	cur, _, _ := a.OfflineCurrent()
-	if cur["config_dir"] != dir {
-		t.Fatalf("OfflineCurrent() = %#v", cur)
+	wantDir := filepath.Join("~", ".orca")
+	if cur["config_dir"] != wantDir {
+		t.Fatalf("OfflineCurrent() = %#v, want config_dir=%q", cur, wantDir)
 	}
 	if runner.calls != 0 {
 		t.Fatalf("offline mode called runner %d times, want 0", runner.calls)

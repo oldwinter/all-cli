@@ -15,13 +15,14 @@ import (
 	"github.com/oldwinter/all-cli/internal/model"
 )
 
-const OfflineSkippedWarning = "offline mode: skipped network verification"
+const OfflineSkippedWarning = model.OfflineSkippedWarning
 
 // Adapter inspects Linear CLI state without triggering interactive login or reading plaintext tokens.
 type Adapter struct {
 	runner           execx.Runner
 	configCandidates func() ([]string, error)
 	lookupEnv        func(string) (string, bool)
+	userHomeDir      func() (string, error)
 }
 
 // New returns a Linear CLI adapter backed by runner and standard OS config paths.
@@ -30,6 +31,7 @@ func New(runner execx.Runner) Adapter {
 		runner:           runner,
 		configCandidates: ConfigCandidates,
 		lookupEnv:        os.LookupEnv,
+		userHomeDir:      os.UserHomeDir,
 	}
 }
 
@@ -177,11 +179,11 @@ func (a Adapter) Status(ctx context.Context) (Identity, []string, []string, erro
 	}
 
 	if isUnauthenticatedText(text) {
+		var warnings []string
 		if local.HasEnvToken || local.HasFileCredentials {
-			id := identityFromLocal(local)
-			return id, []string{"linear auth whoami reported unauthenticated; local configuration detected"}, nil, nil
+			warnings = append(warnings, "linear auth whoami reported unauthenticated; local credentials may be invalid or expired")
 		}
-		return Identity{}, nil, nil, nil
+		return Identity{Authenticated: false}, warnings, nil, nil
 	}
 
 	if local.HasEnvToken || local.HasFileCredentials {
@@ -230,7 +232,7 @@ func (a Adapter) InspectLocal() LocalState {
 			continue
 		}
 		if state.ConfigPath == "" {
-			state.ConfigPath = path
+			state.ConfigPath = a.abbreviateHome(path)
 		}
 		parseLocalConfigFile(path, &state, wsSet)
 	}
@@ -280,11 +282,11 @@ func parseLocalConfigFile(path string, state *LocalState, wsSet map[string]bool)
 		if cfg.APIKey || cfg.APIKeyCamel || cfg.Token || cfg.AccessToken {
 			state.HasFileCredentials = true
 		}
-		state.Workspace = execx.FirstNonEmpty(state.Workspace, cfg.Workspace, cfg.DefaultWorkspace)
-		state.Organization = execx.FirstNonEmpty(state.Organization, cfg.Organization, cfg.Org)
-		state.Team = execx.FirstNonEmpty(state.Team, cfg.Team, cfg.TeamKey)
-		state.User = execx.FirstNonEmpty(state.User, cfg.User)
-		state.Email = execx.FirstNonEmpty(state.Email, cfg.Email)
+		state.Workspace = execx.FirstNonEmpty(state.Workspace, sanitizeNonSecretValue(cfg.Workspace), sanitizeNonSecretValue(cfg.DefaultWorkspace))
+		state.Organization = execx.FirstNonEmpty(state.Organization, sanitizeNonSecretValue(cfg.Organization), sanitizeNonSecretValue(cfg.Org))
+		state.Team = execx.FirstNonEmpty(state.Team, sanitizeNonSecretValue(cfg.Team), sanitizeNonSecretValue(cfg.TeamKey))
+		state.User = execx.FirstNonEmpty(state.User, sanitizeNonSecretValue(cfg.User))
+		state.Email = execx.FirstNonEmpty(state.Email, sanitizeNonSecretValue(cfg.Email))
 		return
 	}
 
@@ -314,33 +316,93 @@ func parseLocalTOMLFile(path string, isCredentialsFile bool, state *LocalState, 
 		if key == "" || val == "" {
 			continue
 		}
-		applyTOMLEntry(key, val, isCredentialsFile, state, wsSet)
+		if isCredentialsFile {
+			applyCredentialsTOMLEntry(key, val, state, wsSet)
+			continue
+		}
+		applyTOMLEntry(key, val, state)
 	}
 }
 
-func applyTOMLEntry(key, val string, isCredentialsFile bool, state *LocalState, wsSet map[string]bool) {
+// applyCredentialsTOMLEntry isolates credentials.toml from generic config keys
+// so workspace slugs like "org" or "team" mapped to API keys can never copy
+// credential values into metadata fields.
+func applyCredentialsTOMLEntry(key, val string, state *LocalState, wsSet map[string]bool) {
+	if key == "default" {
+		if slug := sanitizeNonSecretValue(val); slug != "" {
+			state.Workspace = execx.FirstNonEmpty(state.Workspace, slug)
+		}
+		return
+	}
+	// Every other key in credentials.toml maps a workspace slug to a secret key.
+	// Record credential presence and the workspace slug (key) only; discard val.
+	state.HasFileCredentials = true
+	if slug := sanitizeNonSecretValue(key); slug != "" {
+		wsSet[slug] = true
+	}
+}
+
+func applyTOMLEntry(key, val string, state *LocalState) {
 	lower := strings.ToLower(key)
 	switch lower {
-	case "default", "default_workspace", "workspace":
-		state.Workspace = execx.FirstNonEmpty(state.Workspace, val)
-	case "organization", "org":
-		state.Organization = execx.FirstNonEmpty(state.Organization, val)
-	case "team", "team_key", "team_id":
-		state.Team = execx.FirstNonEmpty(state.Team, val)
-	case "user", "username":
-		state.User = execx.FirstNonEmpty(state.User, val)
-	case "email":
-		state.Email = execx.FirstNonEmpty(state.Email, val)
 	case "api_key", "apikey", "token", "access_token", "secret":
 		// Record presence only; never store or expose the value.
 		state.HasFileCredentials = true
-	default:
-		if isCredentialsFile {
-			// In schpet/linear-cli credentials.toml, keys are workspace slugs mapped to API keys.
-			state.HasFileCredentials = true
-			wsSet[key] = true
+		return
+	}
+	safe := sanitizeNonSecretValue(val)
+	if safe == "" {
+		return
+	}
+	switch lower {
+	case "default", "default_workspace", "workspace":
+		state.Workspace = execx.FirstNonEmpty(state.Workspace, safe)
+	case "organization", "org":
+		state.Organization = execx.FirstNonEmpty(state.Organization, safe)
+	case "team", "team_key", "team_id":
+		state.Team = execx.FirstNonEmpty(state.Team, safe)
+	case "user", "username":
+		state.User = execx.FirstNonEmpty(state.User, safe)
+	case "email":
+		state.Email = execx.FirstNonEmpty(state.Email, safe)
+	}
+}
+
+func looksLikeSecretToken(val string) bool {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "lin_api_") || strings.Contains(lower, "lin_oauth_") {
+		return true
+	}
+	for _, prefix := range []string{"bearer ", "ghp_", "gho_", "ghu_", "ghs_", "glpat-", "sk-", "xoxb-", "xoxp-"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
 		}
 	}
+	return false
+}
+
+func sanitizeNonSecretValue(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || looksLikeSecretToken(trimmed) {
+		return ""
+	}
+	return trimmed
+}
+
+func (a Adapter) abbreviateHome(path string) string {
+	homeFn := a.userHomeDir
+	if homeFn == nil {
+		homeFn = os.UserHomeDir
+	}
+	home, err := homeFn()
+	if err != nil {
+		return path
+	}
+	return execx.AbbreviateHomeDir(path, home)
 }
 
 func stripTOMLComment(line string) string {
@@ -410,15 +472,15 @@ func parseWhoamiJSON(trimmed string) (Identity, bool) {
 		return Identity{}, false
 	}
 	id := Identity{
-		Workspace:    strings.TrimSpace(payload.Workspace),
-		Organization: execx.FirstNonEmpty(payload.Organization, payload.Org),
-		Team:         strings.TrimSpace(payload.Team),
-		User:         execx.FirstNonEmpty(payload.User, payload.Name),
-		Email:        strings.TrimSpace(payload.Email),
+		Workspace:    sanitizeNonSecretValue(payload.Workspace),
+		Organization: execx.FirstNonEmpty(sanitizeNonSecretValue(payload.Organization), sanitizeNonSecretValue(payload.Org)),
+		Team:         sanitizeNonSecretValue(payload.Team),
+		User:         execx.FirstNonEmpty(sanitizeNonSecretValue(payload.User), sanitizeNonSecretValue(payload.Name)),
+		Email:        sanitizeNonSecretValue(payload.Email),
 	}
 	if payload.Viewer != nil {
-		id.User = execx.FirstNonEmpty(id.User, payload.Viewer.Name)
-		id.Email = execx.FirstNonEmpty(id.Email, payload.Viewer.Email)
+		id.User = execx.FirstNonEmpty(id.User, sanitizeNonSecretValue(payload.Viewer.Name))
+		id.Email = execx.FirstNonEmpty(id.Email, sanitizeNonSecretValue(payload.Viewer.Email))
 	}
 	if !hasIdentityFields(id) {
 		return Identity{}, false
@@ -432,7 +494,7 @@ func applyWhoamiLine(id *Identity, line string) {
 		return
 	}
 	if key, val, ok := strings.Cut(line, ":"); ok {
-		val = strings.TrimSpace(val)
+		val = sanitizeNonSecretValue(val)
 		if val == "" {
 			return
 		}
@@ -453,7 +515,10 @@ func applyWhoamiLine(id *Identity, line string) {
 	lower := strings.ToLower(line)
 	for _, prefix := range []string{"logged in as ", "authenticated as "} {
 		if strings.HasPrefix(lower, prefix) {
-			val := strings.TrimSpace(line[len(prefix):])
+			val := sanitizeNonSecretValue(line[len(prefix):])
+			if val == "" {
+				continue
+			}
 			if strings.Contains(val, "@") {
 				id.Email = execx.FirstNonEmpty(id.Email, val)
 			} else {
@@ -526,7 +591,10 @@ func isUnauthenticatedText(text string) bool {
 	lower := strings.ToLower(strings.TrimSpace(text))
 	return strings.Contains(lower, "not logged in") ||
 		strings.Contains(lower, "not authenticated") ||
+		strings.Contains(lower, "unauthenticated") ||
 		strings.Contains(lower, "no api key") ||
+		strings.Contains(lower, "invalid api key") ||
+		strings.Contains(lower, "authentication failed") ||
 		strings.Contains(lower, "unauthorized") ||
 		strings.Contains(lower, "run `linear auth login`") ||
 		strings.Contains(lower, "linear auth login")

@@ -191,6 +191,11 @@ func filterStatusTools(toolsList []model.ToolSummary, installedOnly, missingOnly
 
 // toolNeedsAttention mirrors the --quiet filter: anything not installed,
 // unconfigured, or carrying warnings/errors.
+//
+// In --offline mode, a locally configured tool (configured_state=yes) whose
+// only warning is the informational offline-skip notice is not treated as
+// needing attention, so `--offline --healthy-only` and `--offline --exit-code`
+// stay usable while JSON output still retains the warning for transparency.
 func toolNeedsAttention(tool model.ToolSummary) bool {
 	if !tool.Installed {
 		return true
@@ -198,7 +203,16 @@ func toolNeedsAttention(tool model.ToolSummary) bool {
 	if tool.ConfiguredState == model.ConfiguredNo {
 		return true
 	}
-	return len(tool.Warnings) > 0 || len(tool.Errors) > 0
+	if len(tool.Errors) > 0 {
+		return true
+	}
+	if len(tool.Warnings) == 0 {
+		return false
+	}
+	if tool.ConfiguredState == model.ConfiguredYes && model.IsOnlyOfflineSkippedWarning(tool.Warnings) {
+		return false
+	}
+	return true
 }
 
 // buildStatusReportWithTimeoutSettings evaluates the registry with the user's

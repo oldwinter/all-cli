@@ -48,6 +48,8 @@ func TestOfflineModeIssuesZeroExternalNetworkCalls(t *testing.T) {
 		"netlify",
 		"linear",
 		"orca",
+		"magpie",
+		"herdr",
 	}
 
 	for _, id := range networkIDs {
@@ -339,6 +341,98 @@ func TestRailwayAndNetlifyOfflineLocalInference(t *testing.T) {
 		emptyEnv := testProbeEnv(t, nil, t.TempDir(), t.TempDir())
 		if s, _, _ := netlifyOfflineConfigured(emptyEnv); s != model.ConfiguredUnknown {
 			t.Fatalf("empty netlify offline state = %q, want unknown", s)
+		}
+	})
+}
+
+func TestWindowsAppDataOfflineCandidates(t *testing.T) {
+	t.Parallel()
+
+	t.Run("wrangler APPDATA xdg.config path", func(t *testing.T) {
+		t.Parallel()
+		appData := t.TempDir()
+		writeTestFile(t, filepath.Join(appData, "xdg.config", ".wrangler", "config", "default.toml"), "oauth_token = \"SECRET\"\n")
+		env := testProbeEnv(t, map[string]string{"APPDATA": appData}, t.TempDir(), t.TempDir())
+		if s, _, _ := wranglerOfflineConfigured(env); s != model.ConfiguredYes {
+			t.Fatalf("wrangler APPDATA state = %q, want yes", s)
+		}
+	})
+
+	t.Run("vercel APPDATA Data auth.json and Config config.json", func(t *testing.T) {
+		t.Parallel()
+		appData := t.TempDir()
+		writeTestFile(t, filepath.Join(appData, "com.vercel.cli", "Data", "auth.json"), `{"token":"SECRET"}`)
+		writeTestFile(t, filepath.Join(appData, "com.vercel.cli", "Config", "config.json"), `{"currentTeam":"win-team"}`)
+		env := testProbeEnv(t, map[string]string{"APPDATA": appData}, t.TempDir(), t.TempDir())
+		if s, _, _ := vercelOfflineConfigured(env); s != model.ConfiguredYes {
+			t.Fatalf("vercel APPDATA state = %q, want yes", s)
+		}
+		cur, _, _ := vercelOfflineCurrent(env)
+		if cur["scope"] != "win-team" {
+			t.Fatalf("vercel APPDATA cur = %#v, want scope=win-team", cur)
+		}
+	})
+
+	t.Run("netlify APPDATA Config config.json", func(t *testing.T) {
+		t.Parallel()
+		appData := t.TempDir()
+		writeTestFile(t, filepath.Join(appData, "netlify", "Config", "config.json"), `{"userId":"win-u1","users":{"win-u1":{"email":"win@example.com","auth":{"token":"SECRET"}}}}`)
+		env := testProbeEnv(t, map[string]string{"APPDATA": appData}, t.TempDir(), t.TempDir())
+		if s, _, _ := netlifyOfflineConfigured(env); s != model.ConfiguredYes {
+			t.Fatalf("netlify APPDATA state = %q, want yes", s)
+		}
+		cur, _, _ := netlifyOfflineCurrent(env)
+		if cur["user_id"] != "win-u1" || cur["email"] != "win@example.com" {
+			t.Fatalf("netlify APPDATA cur = %#v", cur)
+		}
+	})
+}
+
+func TestGHOfflineStatusAndGLabOfflineList(t *testing.T) {
+	t.Parallel()
+
+	t.Run("gh offline status builds hosts and accounts without tokens", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTestFile(t, filepath.Join(dir, "hosts.yml"), `github.com:
+    git_protocol: ssh
+    users:
+        alice:
+        bob:
+    user: bob
+`)
+		env := testProbeEnv(t, map[string]string{"GH_CONFIG_DIR": dir}, dir, dir)
+		st, warnings, errs := ghOfflineStatus(env)
+		if len(errs) != 0 || !slices.Contains(warnings, OfflineSkippedWarning) {
+			t.Fatalf("warnings=%v errs=%v", warnings, errs)
+		}
+		if len(st.Hosts) != 1 || st.Hosts[0].Hostname != "github.com" || len(st.Hosts[0].Accounts) != 2 {
+			t.Fatalf("unexpected gh offline status: %#v", st)
+		}
+		first := st.Hosts[0].Accounts[0]
+		if first.Login != "bob" || !first.Active || first.GitProtocol != "ssh" || first.TokenSource != "keyring" {
+			t.Fatalf("unexpected primary offline account: %#v", first)
+		}
+	})
+
+	t.Run("glab offline list builds instances without exposing tokens", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTestFile(t, filepath.Join(dir, "config.yml"), `host: gitlab.example.com
+hosts:
+  gitlab.example.com:
+    user: alice
+    git_protocol: ssh
+    api_protocol: https
+    token: glpat-SUPER-SECRET
+`)
+		env := testProbeEnv(t, map[string]string{"GLAB_CONFIG_DIR": dir}, dir, dir)
+		lst, warnings, errs := glabOfflineList(env)
+		if len(errs) != 0 || !slices.Contains(warnings, OfflineSkippedWarning) {
+			t.Fatalf("warnings=%v errs=%v", warnings, errs)
+		}
+		if len(lst.Instances) != 1 || lst.Instances[0].Host != "gitlab.example.com" || lst.Instances[0].User != "alice" || !lst.Instances[0].HasToken {
+			t.Fatalf("unexpected glab offline list: %#v", lst)
 		}
 	})
 }

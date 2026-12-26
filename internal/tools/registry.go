@@ -420,19 +420,28 @@ func orcaTool() ToolDefinition {
 }
 
 func magpieTool() ToolDefinition {
-	return withLocalCredentialStorage(
+	return withNetworkOffline(
 		toolFromAdapter("magpie", "Magpie", "ai", "magpie",
 			model.Capability{HasContexts: true},
 			func(r execx.Runner) ToolAdapter { return magpie.New(r) },
 		),
-		func() model.CredentialStorageKind { return magpie.New(nil).CredentialStorage() },
+		func() (model.ConfiguredState, []string, []string) { return magpie.New(nil).OfflineConfigured() },
+		func() (map[string]string, []string, []string) { return magpie.New(nil).OfflineCurrent() },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return magpie.New(nil).CredentialStorage()
+		},
 	)
 }
 
 func herdrTool() ToolDefinition {
-	return toolFromAdapter("herdr", "Herdr", "ai", "herdr",
-		model.Capability{HasContexts: true},
-		func(r execx.Runner) ToolAdapter { return herdr.New(r) },
+	return withNetworkOffline(
+		toolFromAdapter("herdr", "Herdr", "ai", "herdr",
+			model.Capability{HasContexts: true},
+			func(r execx.Runner) ToolAdapter { return herdr.New(r) },
+		),
+		func() (model.ConfiguredState, []string, []string) { return herdr.New(nil).OfflineConfigured() },
+		func() (map[string]string, []string, []string) { return herdr.New(nil).OfflineCurrent() },
+		nil,
 	)
 }
 

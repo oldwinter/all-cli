@@ -114,24 +114,72 @@ func TestAdapterHandlesEncryptedAndEmptyConfigs(t *testing.T) {
 			t.Fatalf("warnings = %#v, want no-remotes warning", warnings)
 		}
 	})
+}
 
-	t.Run("missing config and env fallback", func(t *testing.T) {
+func TestAdapterEnvRemotesPrecedenceAndHomeAbbreviation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("missing config with env remote reports configured and env storage", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		a := Adapter{
 			configCandidates: func() ([]string, error) { return []string{filepath.Join(dir, "missing.conf")}, nil },
-			environ:          func() []string { return []string{"RCLONE_CONFIG_MYREMOTE_TYPE=s3"} },
+			environ: func() []string {
+				return []string{
+					"RCLONE_CONFIG_MYREMOTE_TYPE=s3",
+					"RCLONE_CONFIG_MYREMOTE_SECRET_ACCESS_KEY=SUPER_SECRET_ENV_KEY",
+				}
+			},
 		}
 		ok, _, _, err := a.Configured(context.Background())
-		if err != nil || ok {
-			t.Fatalf("Configured() = %v, %v; want false, nil", ok, err)
+		if err != nil || !ok {
+			t.Fatalf("Configured() = %v, %v; want true, nil", ok, err)
 		}
 		cur, _, _, err := a.Current(context.Background())
-		if err != nil || cur != nil {
-			t.Fatalf("Current() = %#v, %v; want nil, nil", cur, err)
+		if err != nil {
+			t.Fatalf("Current() err = %v", err)
+		}
+		if cur["remote_count"] != "1" || cur["remotes"] != "myremote" {
+			t.Fatalf("Current() = %#v, want remote_count=1 remotes=myremote", cur)
+		}
+		for _, v := range cur {
+			if strings.Contains(v, "SUPER_SECRET") {
+				t.Fatalf("secret leaked: %#v", cur)
+			}
 		}
 		if got := a.CredentialStorage(); got != model.CredentialStorageEnv {
 			t.Fatalf("CredentialStorage() = %q, want %q", got, model.CredentialStorageEnv)
+		}
+	})
+
+	t.Run("env takes precedence over file in CredentialStorage and home is abbreviated", func(t *testing.T) {
+		t.Parallel()
+		home := t.TempDir()
+		confPath := filepath.Join(home, ".config", "rclone", "rclone.conf")
+		if err := os.MkdirAll(filepath.Dir(confPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(confPath, []byte("[gdrive]\ntype = drive\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a := Adapter{
+			configCandidates: func() ([]string, error) { return []string{confPath}, nil },
+			environ:          func() []string { return []string{"RCLONE_CONFIG_S3ENV_TYPE=s3"} },
+			userHomeDir:      func() (string, error) { return home, nil },
+		}
+		if got := a.CredentialStorage(); got != model.CredentialStorageEnv {
+			t.Fatalf("CredentialStorage() = %q, want env precedence over file", got)
+		}
+		cur, _, _, err := a.Current(context.Background())
+		if err != nil {
+			t.Fatalf("Current() err = %v", err)
+		}
+		wantPath := filepath.Join("~", ".config", "rclone", "rclone.conf")
+		if cur["config_path"] != wantPath {
+			t.Fatalf("config_path = %q, want %q", cur["config_path"], wantPath)
+		}
+		if cur["remotes"] != "gdrive,s3env" || cur["remote_count"] != "2" {
+			t.Fatalf("remotes = %#v, want gdrive,s3env count 2", cur)
 		}
 	})
 
