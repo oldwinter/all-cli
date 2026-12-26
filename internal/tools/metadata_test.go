@@ -233,7 +233,7 @@ func TestEvaluateAddsMetadataToToolSummary(t *testing.T) {
 		ID:          "kubectl",
 		DisplayName: "kubectl",
 		Category:    "k8s",
-		Binary:      "sh",
+		Binary:      "go",
 	}, execx.DefaultRunner{})
 
 	if summary.Metadata.Purpose == "" {

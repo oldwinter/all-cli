@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -32,7 +33,7 @@ func newSentrySink(config Config, client *http.Client) (*sentrySink, error) {
 	if parsed.Scheme == "" || parsed.Host == "" || parsed.User == nil || parsed.User.Username() == "" {
 		return nil, fmt.Errorf("parse SENTRY_DSN: scheme, host, public key, and project ID are required")
 	}
-	projectID := strings.Trim(strings.TrimSpace(filepath.Base(parsed.Path)), "/")
+	projectID := strings.Trim(strings.TrimSpace(path.Base(parsed.Path)), "/")
 	if projectID == "" || projectID == "." {
 		return nil, fmt.Errorf("parse SENTRY_DSN: project ID is required")
 	}

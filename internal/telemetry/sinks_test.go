@@ -129,3 +129,38 @@ func TestSinkFailureDoesNotBlockOtherSinks(t *testing.T) {
 		t.Fatalf("metrics were blocked by Sentry failure: %v", err)
 	}
 }
+
+func TestNewSentrySinkRejectsMissingProjectID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		dsn  string
+	}{
+		{name: "root slash only", dsn: "https://public@sentry.example.com/"},
+		{name: "no path", dsn: "https://public@sentry.example.com"},
+		{name: "dot path", dsn: "https://public@sentry.example.com/."},
+		{name: "whitespace path", dsn: "https://public@sentry.example.com/%20"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sink, err := newSentrySink(Config{SentryDSN: tt.dsn}, http.DefaultClient)
+			if err == nil {
+				t.Fatalf("newSentrySink(%q) succeeded with endpoint %q, want error", tt.dsn, sink.endpoint)
+			}
+			if !strings.Contains(err.Error(), "project ID is required") {
+				t.Fatalf("newSentrySink(%q) error = %v, want project ID error", tt.dsn, err)
+			}
+		})
+	}
+
+	sink, err := newSentrySink(Config{SentryDSN: "https://public@sentry.example.com/subpath/42"}, http.DefaultClient)
+	if err != nil {
+		t.Fatalf("valid subpath DSN failed: %v", err)
+	}
+	if want := "https://sentry.example.com/subpath/api/42/envelope/"; sink.endpoint != want {
+		t.Fatalf("endpoint = %q, want %q", sink.endpoint, want)
+	}
+}

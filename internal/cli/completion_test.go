@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -48,24 +50,27 @@ func TestDetectCompletionShell(t *testing.T) {
 	tests := []struct {
 		name      string
 		shellPath string
+		goos      string
 		want      string
 		wantErr   string
 	}{
-		{name: "bash", shellPath: "/bin/bash", want: "bash"},
-		{name: "zsh", shellPath: "/opt/homebrew/bin/zsh", want: "zsh"},
-		{name: "fish", shellPath: "/usr/local/bin/fish", want: "fish"},
-		{name: "powershell", shellPath: "/usr/local/bin/powershell", want: "powershell"},
-		{name: "pwsh alias", shellPath: "/opt/microsoft/powershell/7/pwsh", want: "powershell"},
-		{name: "empty", wantErr: "SHELL is empty"},
-		{name: "unsupported", shellPath: "/bin/nu", wantErr: `SHELL="/bin/nu"`},
+		{name: "bash", shellPath: "/bin/bash", goos: "linux", want: "bash"},
+		{name: "zsh", shellPath: "/opt/homebrew/bin/zsh", goos: "darwin", want: "zsh"},
+		{name: "fish", shellPath: "/usr/local/bin/fish", goos: "linux", want: "fish"},
+		{name: "powershell", shellPath: "/usr/local/bin/powershell", goos: "linux", want: "powershell"},
+		{name: "pwsh alias", shellPath: "/opt/microsoft/powershell/7/pwsh", goos: "linux", want: "powershell"},
+		{name: "windows pwsh exe", shellPath: `C:\Program Files\PowerShell\7\pwsh.exe`, goos: "windows", want: "powershell"},
+		{name: "windows empty falls back to powershell", shellPath: "", goos: "windows", want: "powershell"},
+		{name: "posix empty", shellPath: "", goos: "linux", wantErr: "SHELL is empty"},
+		{name: "unsupported", shellPath: "/bin/nu", goos: "linux", wantErr: `SHELL="/bin/nu"`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := detectCompletionShell(tt.shellPath)
+			got, err := detectCompletionShellForOS(tt.shellPath, tt.goos)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("detectCompletionShell(%q) error = %v, want %q", tt.shellPath, err, tt.wantErr)
+					t.Fatalf("detectCompletionShellForOS(%q, %q) error = %v, want %q", tt.shellPath, tt.goos, err, tt.wantErr)
 				}
 				if !strings.Contains(err.Error(), "completion zsh") {
 					t.Fatalf("error should suggest an explicit shell: %v", err)
@@ -73,10 +78,10 @@ func TestDetectCompletionShell(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("detectCompletionShell(%q): %v", tt.shellPath, err)
+				t.Fatalf("detectCompletionShellForOS(%q, %q): %v", tt.shellPath, tt.goos, err)
 			}
 			if got != tt.want {
-				t.Fatalf("detectCompletionShell(%q) = %q, want %q", tt.shellPath, got, tt.want)
+				t.Fatalf("detectCompletionShellForOS(%q, %q) = %q, want %q", tt.shellPath, tt.goos, got, tt.want)
 			}
 		})
 	}
@@ -92,11 +97,14 @@ func TestCompletionCommandRejectsUnsupportedShell(t *testing.T) {
 
 func runShellCompletionProbe(t *testing.T, shell string, args []string, probe string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skipf("POSIX %s completion probe is skipped on Windows", shell)
+	}
 	path, err := exec.LookPath(shell)
 	if err != nil {
 		t.Skipf("%s is not available", shell)
 	}
-	sentinel := t.TempDir() + "/executed"
+	sentinel := filepath.Join(t.TempDir(), "executed")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
