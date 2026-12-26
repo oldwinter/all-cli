@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/oldwinter/all-cli/internal/execx"
 	"gopkg.in/yaml.v3"
 )
 
@@ -329,13 +330,7 @@ func validateKargoTarget(profileName string, target *KargoTarget) error {
 }
 
 func validateScalar(label, value string) error {
-	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("%s is required", label)
-	}
-	if strings.ContainsAny(value, "\r\n\x00") {
-		return fmt.Errorf("%s contains control characters", label)
-	}
-	return nil
+	return execx.ValidateRequiredArg(label, value)
 }
 
 // Names returns all configured profile names in sorted order.

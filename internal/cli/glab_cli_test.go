@@ -286,9 +286,9 @@ func TestGLabUsePlainSuccess(t *testing.T) {
 	opts := &rootOptions{Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"glab config set host gitlab.example.com": {},
-			"glab config get host":                    {Stdout: "gitlab.example.com\n"},
-			"glab auth status":                        {Stdout: glabStatusAllOutput},
+			"glab config set -- host gitlab.example.com": {},
+			"glab config get host":                       {Stdout: "gitlab.example.com\n"},
+			"glab auth status":                           {Stdout: glabStatusAllOutput},
 		},
 	}
 
@@ -330,7 +330,7 @@ func TestGLabUseJSONSuccess(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"glab config set host gitlab.example.com": {},
+			"glab config set -- host gitlab.example.com": {},
 			"glab config get host": {
 				Stdout: "gitlab.example.com\n",
 			},
@@ -357,7 +357,7 @@ func TestGLabUseJSONFailure(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"glab config set host gitlab.example.com": {
+			"glab config set -- host gitlab.example.com": {
 				ExitCode: 1,
 				Err:      assertError("exit status 1"),
 				Stderr:   "write failed",

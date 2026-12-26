@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -183,14 +184,14 @@ profiles:
 	// Live apply with stubbed runner succeeds.
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kubectl config use-context dev-k8s":                    {},
-			"kubectl config set-context dev-k8s --namespace dev":    {},
-			"docker context use colima":                             {},
+			"kubectl config use-context -- dev-k8s":                 {},
+			"kubectl config set-context --namespace dev -- dev-k8s": {},
+			"docker context use -- colima":                          {},
 			"gh auth switch --hostname github.com --user oldwinter": {},
-			"glab config set host gitlab.company.com":               {},
+			"glab config set -- host gitlab.company.com":            {},
 			"glab config get host":                                  {Stdout: "gitlab.company.com\n"},
-			"argocd context argocd-dev":                             {},
-			"kargo config set-project demo":                         {},
+			"argocd context -- argocd-dev":                          {},
+			"kargo config set-project -- demo":                      {},
 		},
 	}
 	stdout, _, err = executeTestCommand(t, newProfileCommand(opts, runner), "use", "work", "--config", cfgPath)
@@ -214,8 +215,8 @@ profiles:
 `)
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kubectl config use-context dev-k8s": {},
-			"docker context use missing": {
+			"kubectl config use-context -- dev-k8s": {},
+			"docker context use -- missing": {
 				ExitCode: 1,
 				Err:      errors.New("exit status 1"),
 				Stderr:   `context "missing": context not found`,
@@ -288,5 +289,39 @@ profiles:
 	completions, _ := showCmd.ValidArgsFunction(showCmd, nil, "d")
 	if len(completions) != 1 || completions[0] != "dev" {
 		t.Fatalf("unexpected completions: %#v", completions)
+	}
+}
+
+func TestProfileUseRejectsFlagInjectionWithZeroRunnerCalls(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		yaml string
+	}{
+		{name: "argocd", yaml: "version: 1\nprofiles:\n  evil:\n    argocd: { context: \"--delete=prod\" }\n"},
+		{name: "kubectl", yaml: "version: 1\nprofiles:\n  evil:\n    kubectl: { context: \"--kubeconfig=/tmp/evil\" }\n"},
+		{name: "docker", yaml: "version: 1\nprofiles:\n  evil:\n    docker: { context: \"--help\" }\n"},
+		{name: "glab", yaml: "version: 1\nprofiles:\n  evil:\n    glab: { host: \"--token\" }\n"},
+		{name: "kargo", yaml: "version: 1\nprofiles:\n  evil:\n    kargo: { project: \"--all\" }\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfgPath := writeTestProfilesFile(t, tc.yaml)
+			called := 0
+			runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+				called++
+				return execx.CmdResult{}
+			})
+			_, _, err := executeTestCommand(t, newProfileCommand(&rootOptions{Timeout: time.Second}, runner), "use", "evil", "--config", cfgPath)
+			if err == nil || !strings.Contains(err.Error(), "must not start with '-'") {
+				t.Fatalf("expected leading-dash error, got %v", err)
+			}
+			if called != 0 {
+				t.Fatalf("expected 0 runner calls, got %d", called)
+			}
+		})
 	}
 }

@@ -52,7 +52,7 @@ func TestParseContextTable(t *testing.T) {
 func TestAdapterUseContext(t *testing.T) {
 	r := fakeRunner{
 		results: map[string]execx.CmdResult{
-			"argocd context ctx1": {ExitCode: 0, Err: nil},
+			"argocd context -- ctx1": {ExitCode: 0, Err: nil},
 		},
 	}
 	a := New(r)
@@ -64,12 +64,29 @@ func TestAdapterUseContext(t *testing.T) {
 func TestAdapterUseContext_Error(t *testing.T) {
 	r := fakeRunner{
 		results: map[string]execx.CmdResult{
-			"argocd context ctx1": {ExitCode: 1, Err: errors.New("boom"), Stderr: "bad"},
+			"argocd context -- ctx1": {ExitCode: 1, Err: errors.New("boom"), Stderr: "bad"},
 		},
 	}
 	a := New(r)
 	if err := a.UseContext(context.Background(), "ctx1"); err == nil {
 		t.Fatalf("expected error")
+	}
+}
+
+func TestAdapterUseContext_RejectsFlagInjection(t *testing.T) {
+	called := 0
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		called++
+		return execx.CmdResult{}
+	})
+	a := New(runner)
+	for _, bad := range []string{"--delete=prod", "-h", "  --delete", "prod\x1b[31m", ""} {
+		if err := a.UseContext(context.Background(), bad); err == nil {
+			t.Errorf("UseContext(%q) = nil, want error", bad)
+		}
+	}
+	if called != 0 {
+		t.Fatalf("expected 0 runner calls on rejected args, got %d", called)
 	}
 }
 
@@ -283,7 +300,7 @@ func TestAdapterUseContext_ErrorMessage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a := New(fakeRunner{results: map[string]execx.CmdResult{"argocd context ctx1": tt.result}})
+			a := New(fakeRunner{results: map[string]execx.CmdResult{"argocd context -- ctx1": tt.result}})
 			err := a.UseContext(context.Background(), "ctx1")
 			if err == nil || err.Error() != tt.want {
 				t.Fatalf("err = %v, want %q", err, tt.want)

@@ -268,10 +268,12 @@ func TestUseHost(t *testing.T) {
 		wantErrPart string
 	}{
 		{name: "blank host", host: "  ", wantErrPart: "host is required"},
+		{name: "leading dash rejected", host: "--token", wantErrPart: "must not start with '-'"},
+		{name: "control char rejected", host: "gitlab.example.com\x1b[31m", wantErrPart: "control characters"},
 		{
 			name:        "set fails",
 			host:        "gitlab.example.com",
-			results:     map[string]execx.CmdResult{"glab config set host gitlab.example.com": failed},
+			results:     map[string]execx.CmdResult{"glab config set -- host gitlab.example.com": failed},
 			wantErrPart: `glab config set host "gitlab.example.com" failed (exit=2): boom`,
 		},
 		{
@@ -310,6 +312,22 @@ func TestUseHost(t *testing.T) {
 				t.Fatalf("host = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestUseHostRejectsFlagInjectionWithoutCallingRunner(t *testing.T) {
+	t.Parallel()
+
+	called := 0
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		called++
+		return execx.CmdResult{}
+	})
+	if _, err := New(runner).UseHost(context.Background(), "--token"); err == nil {
+		t.Fatal("expected error for --token")
+	}
+	if called != 0 {
+		t.Fatalf("expected 0 runner calls, got %d", called)
 	}
 }
 

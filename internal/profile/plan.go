@@ -160,12 +160,25 @@ func DryRun(configPath, profileName string, p Profile) RunResult {
 }
 
 // Apply executes each planned step in canonical tool order using the existing
-// tool adapters backed by runner, collecting per-step outcomes.
+// tool adapters backed by runner, collecting per-step outcomes. If ctx is
+// cancelled before a step starts, Apply aborts early without running remaining
+// steps.
 func Apply(ctx context.Context, runner execx.Runner, configPath, profileName string, p Profile) RunResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	steps := BuildPlan(p)
 	summary := RunSummary{Total: len(steps)}
 
 	for i := range steps {
+		if err := ctx.Err(); err != nil {
+			for j := i; j < len(steps); j++ {
+				steps[j].Status = StepStatusFailed
+				steps[j].Error = fmt.Sprintf("aborted: %v", err)
+				summary.Failed++
+			}
+			break
+		}
 		err := executeStep(ctx, runner, p, steps[i].Tool)
 		if err != nil {
 			steps[i].Status = StepStatusFailed
@@ -214,7 +227,9 @@ func applyKubectl(ctx context.Context, runner execx.Runner, target *KubectlTarge
 			return err
 		}
 		if target.Namespace != "" {
-			return adapter.SetNamespaceForContext(ctx, target.Context, target.Namespace)
+			if err := adapter.SetNamespaceForContext(ctx, target.Context, target.Namespace); err != nil {
+				return fmt.Errorf("switched kubectl context to %q, but setting namespace %q failed: %w", target.Context, target.Namespace, err)
+			}
 		}
 		return nil
 	}

@@ -61,3 +61,23 @@ func TestFirstNonEmpty(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateArgAndRequiredArg(t *testing.T) {
+	if err := ValidateArg("project", ""); err != nil {
+		t.Fatalf("ValidateArg empty should pass: %v", err)
+	}
+	if err := ValidateArg("context", "arn:aws:eks:us-east-1:123456789012:cluster/dev"); err != nil {
+		t.Fatalf("ValidateArg valid ARN should pass: %v", err)
+	}
+	for _, bad := range []string{"--delete=prod", "-f", " --help", "bad\x1b[31m", "bad\x00", "bad\nline", "bad\tcol", "bad\x7f"} {
+		if err := ValidateArg("arg", bad); err == nil {
+			t.Errorf("ValidateArg(%q) = nil, want error", bad)
+		}
+		if err := ValidateRequiredArg("arg", bad); err == nil {
+			t.Errorf("ValidateRequiredArg(%q) = nil, want error", bad)
+		}
+	}
+	if err := ValidateRequiredArg("host", "   "); err == nil {
+		t.Fatal("ValidateRequiredArg blank should fail")
+	}
+}

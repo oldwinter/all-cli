@@ -51,7 +51,7 @@ defaultProject: demo
 func TestAdapterSetDefaultProject(t *testing.T) {
 	r := fakeRunner{
 		results: map[string]execx.CmdResult{
-			"kargo config set-project demo": {ExitCode: 0, Err: nil},
+			"kargo config set-project -- demo": {ExitCode: 0, Err: nil},
 		},
 	}
 	a := New(r)
@@ -63,7 +63,7 @@ func TestAdapterSetDefaultProject(t *testing.T) {
 func TestAdapterSetDefaultProject_Unset(t *testing.T) {
 	r := fakeRunner{
 		results: map[string]execx.CmdResult{
-			"kargo config set-project ": {ExitCode: 0, Err: nil},
+			"kargo config set-project -- ": {ExitCode: 0, Err: nil},
 		},
 	}
 	a := New(r)
@@ -75,11 +75,28 @@ func TestAdapterSetDefaultProject_Unset(t *testing.T) {
 func TestAdapterSetDefaultProject_Error(t *testing.T) {
 	r := fakeRunner{
 		results: map[string]execx.CmdResult{
-			"kargo config set-project demo": {ExitCode: 1, Err: errors.New("boom"), Stderr: "bad"},
+			"kargo config set-project -- demo": {ExitCode: 1, Err: errors.New("boom"), Stderr: "bad"},
 		},
 	}
 	a := New(r)
 	if err := a.SetDefaultProject(context.Background(), "demo"); err == nil {
 		t.Fatalf("expected error")
+	}
+}
+
+func TestAdapterSetDefaultProject_RejectsFlagInjection(t *testing.T) {
+	called := 0
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		called++
+		return execx.CmdResult{}
+	})
+	a := New(runner)
+	for _, bad := range []string{"--all", "-p", "proj\x1b[31m"} {
+		if err := a.SetDefaultProject(context.Background(), bad); err == nil {
+			t.Errorf("SetDefaultProject(%q) = nil, want error", bad)
+		}
+	}
+	if called != 0 {
+		t.Fatalf("expected 0 runner calls on rejected args, got %d", called)
 	}
 }

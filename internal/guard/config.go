@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -63,9 +62,9 @@ type ConfigNotFoundError struct {
 }
 
 func (e *ConfigNotFoundError) Error() string {
-	scope := e.StartDir
+	scope := EscapeControlChars(e.StartDir)
 	if e.GitRoot != "" && e.GitRoot != e.StartDir {
-		scope = fmt.Sprintf("%s up to git root %s", e.StartDir, e.GitRoot)
+		scope = fmt.Sprintf("%s up to git root %s", EscapeControlChars(e.StartDir), EscapeControlChars(e.GitRoot))
 	}
 	return fmt.Sprintf(
 		"guard config (.all-cli.yaml or .all-cli.yml) not found in %s; create .all-cli.yaml or pass --config <path>",
@@ -155,11 +154,11 @@ func findGitRoot(startDir string) string {
 func LoadFile(filePath string) (Config, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return Config{}, fmt.Errorf("read guard config %s: %w", filePath, err)
+		return Config{}, fmt.Errorf("read guard config %s: %w", EscapeControlChars(filePath), err)
 	}
 	cfg, err := Parse(data)
 	if err != nil {
-		return Config{}, fmt.Errorf("invalid guard config %s: %w", filePath, err)
+		return Config{}, fmt.Errorf("invalid guard config %s: %w", EscapeControlChars(filePath), err)
 	}
 	return cfg, nil
 }
@@ -258,8 +257,8 @@ func normalizePatternMap(toolID, section string, raw map[string]string) (map[str
 		if val == "" || strings.ContainsAny(val, "\r\n\x00") {
 			return nil, fmt.Errorf("rule %q %s.%s must be a non-empty pattern", toolID, section, key)
 		}
-		if _, err := path.Match(val, ""); err != nil {
-			return nil, fmt.Errorf("rule %q %s.%s has invalid glob pattern %q: %w", toolID, section, key, val, err)
+		if err := validateWildcard(val); err != nil {
+			return nil, fmt.Errorf("rule %q %s.%s has invalid glob pattern %q: %w", toolID, section, EscapeControlChars(key), val, err)
 		}
 		out[key] = val
 	}

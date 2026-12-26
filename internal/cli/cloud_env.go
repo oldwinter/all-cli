@@ -16,8 +16,11 @@ import (
 )
 
 const (
-	awsProfileEnvVar    = "AWS_PROFILE"
-	aliyunProfileEnvVar = toolaliyun.EnvProfile
+	awsProfileEnvVar          = "AWS_PROFILE"
+	awsDefaultProfileEnvVar   = "AWS_DEFAULT_PROFILE"
+	aliyunProfileEnvVar       = toolaliyun.EnvProfile
+	aliyunShadowProfileEnvVar = "ALIBABACLOUD_PROFILE"
+	aliyunLegacyProfileEnvVar = "ALICLOUD_PROFILE"
 )
 
 var (
@@ -26,29 +29,33 @@ var (
 )
 
 type cloudEnvSpec struct {
-	ToolID       string
-	DisplayName  string
-	EnvVar       string
-	ListCommand  string
-	ListProfiles func(ctx context.Context, runner execx.Runner) ([]string, error)
+	ToolID        string
+	DisplayName   string
+	EnvVar        string
+	UnsetEnvVars  []string
+	ShadowEnvVars []string
+	ListCommand   string
+	ListProfiles  func(ctx context.Context, runner execx.Runner) ([]string, error)
 }
 
 type cloudEnvResult struct {
-	ToolID   string `json:"tool_id"`
-	Shell    string `json:"shell"`
-	EnvVar   string `json:"env_var"`
-	Action   string `json:"action"`
-	Value    string `json:"value,omitempty"`
-	Verified bool   `json:"verified"`
-	Command  string `json:"command"`
+	ToolID   string   `json:"tool_id"`
+	Shell    string   `json:"shell"`
+	EnvVar   string   `json:"env_var"`
+	EnvVars  []string `json:"env_vars,omitempty"`
+	Action   string   `json:"action"`
+	Value    string   `json:"value,omitempty"`
+	Verified bool     `json:"verified"`
+	Command  string   `json:"command"`
 }
 
 func newAWSEnvCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	return newCloudEnvCommand(opts, runner, cloudEnvSpec{
-		ToolID:      "aws",
-		DisplayName: "AWS CLI",
-		EnvVar:      awsProfileEnvVar,
-		ListCommand: "all-cli aws list",
+		ToolID:       "aws",
+		DisplayName:  "AWS CLI",
+		EnvVar:       awsProfileEnvVar,
+		UnsetEnvVars: []string{awsProfileEnvVar, awsDefaultProfileEnvVar},
+		ListCommand:  "all-cli aws list",
 		ListProfiles: func(ctx context.Context, r execx.Runner) ([]string, error) {
 			profiles, _, _, err := toolaws.New(r).ListProfiles(ctx)
 			return profiles, err
@@ -58,10 +65,12 @@ func newAWSEnvCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 
 func newAliyunEnvCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	return newCloudEnvCommand(opts, runner, cloudEnvSpec{
-		ToolID:      "aliyun",
-		DisplayName: "Aliyun CLI",
-		EnvVar:      aliyunProfileEnvVar,
-		ListCommand: "all-cli aliyun list",
+		ToolID:        "aliyun",
+		DisplayName:   "Aliyun CLI",
+		EnvVar:        aliyunProfileEnvVar,
+		UnsetEnvVars:  []string{aliyunProfileEnvVar, aliyunShadowProfileEnvVar, aliyunLegacyProfileEnvVar},
+		ShadowEnvVars: []string{aliyunShadowProfileEnvVar},
+		ListCommand:   "all-cli aliyun list",
 		ListProfiles: func(ctx context.Context, r execx.Runner) ([]string, error) {
 			profiles, _, _, err := toolaliyun.New(r).ListProfiles(ctx)
 			if err != nil {
@@ -155,7 +164,8 @@ func runCloudEnvCommand(
 		}
 	}
 
-	snippet, err := formatCloudEnvSnippet(shell, spec.EnvVar, profileName, unset)
+	targetVars := resolveCloudEnvTargetVars(spec, profileName, unset, cloudEnvGetenv)
+	snippet, err := formatCloudEnvSnippet(shell, targetVars, profileName, unset)
 	if err != nil {
 		return err
 	}
@@ -165,6 +175,7 @@ func runCloudEnvCommand(
 			ToolID:   spec.ToolID,
 			Shell:    shell,
 			EnvVar:   spec.EnvVar,
+			EnvVars:  targetVars,
 			Action:   action,
 			Value:    profileName,
 			Verified: verified,
@@ -173,6 +184,25 @@ func runCloudEnvCommand(
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), snippet)
 	return nil
+}
+
+func resolveCloudEnvTargetVars(spec cloudEnvSpec, profileName string, unset bool, getenv func(string) string) []string {
+	if unset {
+		if len(spec.UnsetEnvVars) > 0 {
+			return append([]string(nil), spec.UnsetEnvVars...)
+		}
+		return []string{spec.EnvVar}
+	}
+	vars := []string{spec.EnvVar}
+	if getenv == nil {
+		return vars
+	}
+	for _, alias := range spec.ShadowEnvVars {
+		if current := strings.TrimSpace(getenv(alias)); current != "" && current != profileName {
+			vars = append(vars, alias)
+		}
+	}
+	return vars
 }
 
 func verifyCloudProfile(ctx context.Context, runner execx.Runner, spec cloudEnvSpec, target string) error {
@@ -270,23 +300,36 @@ func shellExecutableBase(shellPath string) string {
 	return strings.TrimSuffix(strings.ToLower(normalized), ".exe")
 }
 
-func formatCloudEnvSnippet(shell, envVar, value string, unset bool) (string, error) {
+func formatCloudEnvSnippet(shell string, envVars []string, value string, unset bool) (string, error) {
 	switch shell {
 	case "sh", "bash", "zsh":
 		if unset {
-			return fmt.Sprintf("unset %s", envVar), nil
+			return fmt.Sprintf("unset %s", strings.Join(envVars, " ")), nil
 		}
-		return fmt.Sprintf("export %s='%s'", envVar, value), nil
+		lines := make([]string, 0, len(envVars))
+		for _, envVar := range envVars {
+			lines = append(lines, fmt.Sprintf("export %s='%s'", envVar, value))
+		}
+		return strings.Join(lines, "\n"), nil
 	case "fish":
 		if unset {
-			return fmt.Sprintf("set -e %s", envVar), nil
+			return fmt.Sprintf("set -e %s", strings.Join(envVars, " ")), nil
 		}
-		return fmt.Sprintf("set -gx %s '%s'", envVar, value), nil
+		lines := make([]string, 0, len(envVars))
+		for _, envVar := range envVars {
+			lines = append(lines, fmt.Sprintf("set -gx %s '%s'", envVar, value))
+		}
+		return strings.Join(lines, "\n"), nil
 	case "powershell":
-		if unset {
-			return fmt.Sprintf("Remove-Item Env:%s -ErrorAction SilentlyContinue", envVar), nil
+		lines := make([]string, 0, len(envVars))
+		for _, envVar := range envVars {
+			if unset {
+				lines = append(lines, fmt.Sprintf("Remove-Item Env:%s -ErrorAction SilentlyContinue", envVar))
+			} else {
+				lines = append(lines, fmt.Sprintf("$env:%s = '%s'", envVar, value))
+			}
 		}
-		return fmt.Sprintf("$env:%s = '%s'", envVar, value), nil
+		return strings.Join(lines, "\n"), nil
 	default:
 		return "", fmt.Errorf("unsupported shell %q", shell)
 	}

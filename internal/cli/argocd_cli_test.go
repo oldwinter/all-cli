@@ -422,7 +422,7 @@ func TestArgoCDUseJSONSuccess(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"argocd context prod-admin": {},
+			"argocd context -- prod-admin": {},
 			"argocd context": {
 				Stdout: argocdContextsOutput,
 			},
@@ -446,7 +446,7 @@ func TestArgoCDUseJSONFailure(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"argocd context prod-admin": {
+			"argocd context -- prod-admin": {
 				ExitCode: 1,
 				Err:      assertError("exit status 1"),
 				Stderr:   "login required",
@@ -471,7 +471,7 @@ func TestArgoCDUsePlainSuccess(t *testing.T) {
 	opts := &rootOptions{Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"argocd context prod-admin": {},
+			"argocd context -- prod-admin": {},
 			"argocd context": {
 				Stdout: argocdContextsOutput,
 			},

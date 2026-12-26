@@ -10,25 +10,26 @@ import (
 	"github.com/oldwinter/all-cli/internal/execx"
 )
 
-func stubCloudEnvPlatform(t *testing.T, shellEnv, psModulePath, goos string) {
+func stubCloudEnvEnv(t *testing.T, env map[string]string, goos string) {
 	t.Helper()
 	oldGetenv := cloudEnvGetenv
 	oldGOOS := cloudEnvGOOS
 	cloudEnvGetenv = func(key string) string {
-		switch key {
-		case "SHELL":
-			return shellEnv
-		case "PSModulePath":
-			return psModulePath
-		default:
-			return ""
-		}
+		return env[key]
 	}
 	cloudEnvGOOS = goos
 	t.Cleanup(func() {
 		cloudEnvGetenv = oldGetenv
 		cloudEnvGOOS = oldGOOS
 	})
+}
+
+func stubCloudEnvPlatform(t *testing.T, shellEnv, psModulePath, goos string) {
+	t.Helper()
+	stubCloudEnvEnv(t, map[string]string{
+		"SHELL":        shellEnv,
+		"PSModulePath": psModulePath,
+	}, goos)
 }
 
 func TestAWSEnvCrossPlatformShellsAndUnset(t *testing.T) {
@@ -49,9 +50,9 @@ func TestAWSEnvCrossPlatformShellsAndUnset(t *testing.T) {
 		{name: "fish set", args: []string{"env", "prod-us", "--shell", "fish"}, want: "set -gx AWS_PROFILE 'prod-us'"},
 		{name: "powershell set", args: []string{"env", "prod-us", "--shell", "powershell"}, want: "$env:AWS_PROFILE = 'prod-us'"},
 		{name: "pwsh alias set", args: []string{"env", "prod-us", "--shell", "pwsh"}, want: "$env:AWS_PROFILE = 'prod-us'"},
-		{name: "sh unset", args: []string{"env", "--unset", "--shell", "sh"}, want: "unset AWS_PROFILE"},
-		{name: "fish unset", args: []string{"env", "--unset", "--shell", "fish"}, want: "set -e AWS_PROFILE"},
-		{name: "powershell unset", args: []string{"env", "--unset", "--shell", "powershell"}, want: "Remove-Item Env:AWS_PROFILE -ErrorAction SilentlyContinue"},
+		{name: "sh unset", args: []string{"env", "--unset", "--shell", "sh"}, want: "unset AWS_PROFILE AWS_DEFAULT_PROFILE"},
+		{name: "fish unset", args: []string{"env", "--unset", "--shell", "fish"}, want: "set -e AWS_PROFILE AWS_DEFAULT_PROFILE"},
+		{name: "powershell unset", args: []string{"env", "--unset", "--shell", "powershell"}, want: "Remove-Item Env:AWS_PROFILE -ErrorAction SilentlyContinue\nRemove-Item Env:AWS_DEFAULT_PROFILE -ErrorAction SilentlyContinue"},
 	}
 
 	for _, tt := range tests {
@@ -71,6 +72,8 @@ func TestAWSEnvCrossPlatformShellsAndUnset(t *testing.T) {
 }
 
 func TestAliyunEnvCrossPlatformShellsAndUnset(t *testing.T) {
+	stubCloudEnvEnv(t, map[string]string{}, "darwin")
+
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
 			"aliyun configure list": {
@@ -91,9 +94,9 @@ staging   | AK:***123          | Valid   | cn-shanghai | en
 		{name: "zsh set", args: []string{"env", "staging", "--shell", "zsh"}, want: "export ALIBABA_CLOUD_PROFILE='staging'"},
 		{name: "fish set", args: []string{"env", "staging", "--shell", "fish"}, want: "set -gx ALIBABA_CLOUD_PROFILE 'staging'"},
 		{name: "powershell set", args: []string{"env", "staging", "--shell", "powershell"}, want: "$env:ALIBABA_CLOUD_PROFILE = 'staging'"},
-		{name: "bash unset", args: []string{"env", "--unset", "--shell", "bash"}, want: "unset ALIBABA_CLOUD_PROFILE"},
-		{name: "fish unset", args: []string{"env", "--unset", "--shell", "fish"}, want: "set -e ALIBABA_CLOUD_PROFILE"},
-		{name: "powershell unset", args: []string{"env", "--unset", "--shell", "powershell"}, want: "Remove-Item Env:ALIBABA_CLOUD_PROFILE -ErrorAction SilentlyContinue"},
+		{name: "bash unset", args: []string{"env", "--unset", "--shell", "bash"}, want: "unset ALIBABA_CLOUD_PROFILE ALIBABACLOUD_PROFILE ALICLOUD_PROFILE"},
+		{name: "fish unset", args: []string{"env", "--unset", "--shell", "fish"}, want: "set -e ALIBABA_CLOUD_PROFILE ALIBABACLOUD_PROFILE ALICLOUD_PROFILE"},
+		{name: "powershell unset", args: []string{"env", "--unset", "--shell", "powershell"}, want: "Remove-Item Env:ALIBABA_CLOUD_PROFILE -ErrorAction SilentlyContinue\nRemove-Item Env:ALIBABACLOUD_PROFILE -ErrorAction SilentlyContinue\nRemove-Item Env:ALICLOUD_PROFILE -ErrorAction SilentlyContinue"},
 	}
 
 	for _, tt := range tests {
@@ -237,6 +240,7 @@ func TestCloudEnvVerificationAndNoVerify(t *testing.T) {
 	}
 
 	// Safe complex profile characters pass validation with --no-verify.
+	stubCloudEnvEnv(t, map[string]string{}, "darwin")
 	stdout, _, err = executeTestCommand(t, newAliyunCommand(&rootOptions{Timeout: time.Second}, cliFakeRunner{}), "env", "org/prod:admin@work+1", "--shell", "sh", "--no-verify")
 	if err != nil {
 		t.Fatalf("expected valid complex profile name to pass: %v", err)
@@ -277,6 +281,70 @@ func TestCloudEnvJSONOutput(t *testing.T) {
 	}
 	if got.ToolID != "aws" || got.Shell != "zsh" || got.EnvVar != "AWS_PROFILE" || got.Action != "set" || got.Value != "prod" || !got.Verified || got.Command != "export AWS_PROFILE='prod'" {
 		t.Fatalf("unexpected JSON result: %#v", got)
+	}
+}
+
+func TestAliyunEnvSyncsShadowingAliasAcrossShells(t *testing.T) {
+	stubCloudEnvEnv(t, map[string]string{
+		"ALIBABACLOUD_PROFILE": "old-prod",
+	}, "darwin")
+
+	tests := []struct {
+		shell string
+		want  string
+	}{
+		{
+			shell: "zsh",
+			want:  "export ALIBABA_CLOUD_PROFILE='staging'\nexport ALIBABACLOUD_PROFILE='staging'",
+		},
+		{
+			shell: "fish",
+			want:  "set -gx ALIBABA_CLOUD_PROFILE 'staging'\nset -gx ALIBABACLOUD_PROFILE 'staging'",
+		},
+		{
+			shell: "powershell",
+			want:  "$env:ALIBABA_CLOUD_PROFILE = 'staging'\n$env:ALIBABACLOUD_PROFILE = 'staging'",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.shell, func(t *testing.T) {
+			stdout, stderr, err := executeTestCommand(t, newAliyunCommand(&rootOptions{Timeout: time.Second}, cliFakeRunner{}), "env", "staging", "--no-verify", "--shell", tt.shell)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if stderr != "" {
+				t.Fatalf("unexpected stderr: %q", stderr)
+			}
+			if got := strings.TrimSpace(stdout); got != tt.want {
+				t.Fatalf("stdout = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	// JSON exposes both EnvVars when syncing shadowing alias.
+	stdout, _, err := executeTestCommand(t, newAliyunCommand(&rootOptions{JSON: true, Timeout: time.Second}, cliFakeRunner{}), "env", "staging", "--no-verify", "--shell", "zsh")
+	if err != nil {
+		t.Fatalf("aliyun env --json: %v", err)
+	}
+	var got cloudEnvResult
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("decode JSON: %v", err)
+	}
+	if len(got.EnvVars) != 2 || got.EnvVars[0] != "ALIBABA_CLOUD_PROFILE" || got.EnvVars[1] != "ALIBABACLOUD_PROFILE" {
+		t.Fatalf("unexpected EnvVars: %#v", got.EnvVars)
+	}
+
+	// If ALIBABACLOUD_PROFILE already matches target profile, do not duplicate export.
+	stubCloudEnvEnv(t, map[string]string{
+		"ALIBABACLOUD_PROFILE": "staging",
+	}, "darwin")
+	stdout, _, err = executeTestCommand(t, newAliyunCommand(&rootOptions{Timeout: time.Second}, cliFakeRunner{}), "env", "staging", "--no-verify", "--shell", "zsh")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := strings.TrimSpace(stdout); got != "export ALIBABA_CLOUD_PROFILE='staging'" {
+		t.Fatalf("stdout = %q, want single export when alias already matches", got)
 	}
 }
 

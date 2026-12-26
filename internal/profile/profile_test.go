@@ -238,6 +238,13 @@ func TestParseRejectsInvalidConfigs(t *testing.T) {
 		{name: "kargo empty", yaml: "version: 1\nprofiles:\n  dev:\n    kargo: {}\n", wantErr: "kargo requires project or unset: true"},
 		{name: "kargo both project and unset", yaml: "version: 1\nprofiles:\n  dev:\n    kargo: { project: demo, unset: true }\n", wantErr: "cannot set both project and unset: true"},
 		{name: "control char in value", yaml: "version: 1\nprofiles:\n  dev:\n    docker:\n      context: \"bad\\nctx\"\n", wantErr: "control characters"},
+		{name: "ansi escape control char", yaml: "version: 1\nprofiles:\n  dev:\n    docker:\n      context: \"bad\\x1b[31m\"\n", wantErr: "control characters"},
+		{name: "del control char", yaml: "version: 1\nprofiles:\n  dev:\n    docker:\n      context: \"bad\\x7f\"\n", wantErr: "control characters"},
+		{name: "argocd leading dash injection", yaml: "version: 1\nprofiles:\n  dev:\n    argocd: { context: \"--delete=prod\" }\n", wantErr: "must not start with '-'"},
+		{name: "kubectl leading dash injection", yaml: "version: 1\nprofiles:\n  dev:\n    kubectl: { context: \"--kubeconfig=/tmp/evil\" }\n", wantErr: "must not start with '-'"},
+		{name: "docker leading dash injection", yaml: "version: 1\nprofiles:\n  dev:\n    docker: { context: \"--help\" }\n", wantErr: "must not start with '-'"},
+		{name: "glab leading dash injection", yaml: "version: 1\nprofiles:\n  dev:\n    glab: { host: \"--token\" }\n", wantErr: "must not start with '-'"},
+		{name: "kargo leading dash injection", yaml: "version: 1\nprofiles:\n  dev:\n    kargo: { project: \"--all\" }\n", wantErr: "must not start with '-'"},
 	}
 
 	for _, tt := range tests {
@@ -305,14 +312,14 @@ func TestApplyExecutesInCanonicalOrder(t *testing.T) {
 	}
 
 	wantCalls := []string{
-		"kubectl config use-context dev-cluster",
-		"kubectl config set-context dev-cluster --namespace app-dev",
-		"docker context use colima",
+		"kubectl config use-context -- dev-cluster",
+		"kubectl config set-context --namespace app-dev -- dev-cluster",
+		"docker context use -- colima",
 		"gh auth switch --hostname github.com --user oldwinter",
-		"glab config set host gitlab.company.com",
+		"glab config set -- host gitlab.company.com",
 		"glab config get host",
-		"argocd context argocd-dev",
-		"kargo config set-project demo",
+		"argocd context -- argocd-dev",
+		"kargo config set-project -- demo",
 	}
 	if !reflect.DeepEqual(runner.calls, wantCalls) {
 		t.Fatalf("calls =\n%v\nwant:\n%v", runner.calls, wantCalls)
@@ -334,7 +341,7 @@ func TestApplyNamespaceOnlyAndKargoUnset(t *testing.T) {
 	}
 	wantCalls := []string{
 		"kubectl config set-context --current --namespace staging",
-		"kargo config set-project ",
+		"kargo config set-project -- ",
 	}
 	if !reflect.DeepEqual(runner.calls, wantCalls) {
 		t.Fatalf("calls = %q, want %q", runner.calls, wantCalls)
@@ -346,7 +353,7 @@ func TestApplyCollectsPartialFailuresAndContinues(t *testing.T) {
 
 	runner := &recordingRunner{
 		results: map[string]execx.CmdResult{
-			"kubectl config use-context missing-ctx": {
+			"kubectl config use-context -- missing-ctx": {
 				ExitCode: 1,
 				Err:      errors.New("exit status 1"),
 				Stderr:   "no context exists with the name missing-ctx",
@@ -409,5 +416,88 @@ func TestLoadFileReadsFromDisk(t *testing.T) {
 
 	if _, err := LoadFile(filepath.Join(tmp, "missing.yaml")); err == nil {
 		t.Fatal("expected error for missing file")
+	}
+}
+
+func TestApplyRejectsLeadingDashAtAdapterLayerWithZeroRunnerCalls(t *testing.T) {
+	t.Parallel()
+
+	runner := &recordingRunner{}
+	p := Profile{
+		Kubectl: &KubectlTarget{Context: "--kubeconfig=/tmp/evil"},
+		Docker:  &DockerTarget{Context: "--help"},
+		GLab:    &GLabTarget{Host: "--token"},
+		ArgoCD:  &ArgoCDTarget{Context: "--delete=prod"},
+		Kargo:   &KargoTarget{Project: "--all"},
+	}
+
+	res := Apply(context.Background(), runner, "/tmp/profiles.yaml", "evil", p)
+	if res.OK || res.Summary.Failed != 5 || res.Summary.Applied != 0 {
+		t.Fatalf("expected all 5 injected steps to fail, got %#v", res)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("expected 0 runner calls when adapter rejects flag injection, got %v", runner.calls)
+	}
+}
+
+func TestApplyAbortsEarlyWhenContextCancelled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls []string
+	runner := execx.RunnerFunc(func(_ context.Context, name string, args ...string) execx.CmdResult {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		// Cancel context after the first step completes.
+		cancel()
+		return execx.CmdResult{}
+	})
+
+	p := Profile{
+		Kubectl: &KubectlTarget{Context: "dev-cluster"},
+		Docker:  &DockerTarget{Context: "colima"},
+		ArgoCD:  &ArgoCDTarget{Context: "argocd-dev"},
+	}
+
+	res := Apply(ctx, runner, "/tmp/profiles.yaml", "dev", p)
+	if res.OK {
+		t.Fatalf("expected cancelled Apply to fail, got %#v", res)
+	}
+	if res.Summary.Applied != 1 || res.Summary.Failed != 2 || res.Summary.Total != 3 {
+		t.Fatalf("unexpected summary: %#v", res.Summary)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("expected exactly 1 runner call before aborting, got %v", calls)
+	}
+	if !strings.Contains(res.Steps[1].Error, "context canceled") || !strings.Contains(res.Steps[2].Error, "context canceled") {
+		t.Fatalf("expected cancellation errors on remaining steps: %#v", res.Steps)
+	}
+}
+
+func TestApplyKubectlNamespaceFailureExplainsContextAlreadySwitched(t *testing.T) {
+	t.Parallel()
+
+	runner := &recordingRunner{
+		results: map[string]execx.CmdResult{
+			"kubectl config use-context -- dev-cluster": {},
+			"kubectl config set-context --namespace app-dev -- dev-cluster": {
+				ExitCode: 1,
+				Err:      errors.New("exit status 1"),
+				Stderr:   "permission denied",
+			},
+		},
+	}
+	p := Profile{
+		Kubectl: &KubectlTarget{Context: "dev-cluster", Namespace: "app-dev"},
+	}
+
+	res := Apply(context.Background(), runner, "/tmp/profiles.yaml", "dev", p)
+	if res.OK || res.Summary.Failed != 1 {
+		t.Fatalf("expected failed step, got %#v", res)
+	}
+	msg := res.Steps[0].Error
+	for _, want := range []string{`switched kubectl context to "dev-cluster"`, `setting namespace "app-dev" failed`, "permission denied"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("step error = %q, want substring %q", msg, want)
+		}
 	}
 }

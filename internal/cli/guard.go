@@ -10,6 +10,7 @@ import (
 	"github.com/oldwinter/all-cli/internal/guard"
 	"github.com/oldwinter/all-cli/internal/model"
 	"github.com/oldwinter/all-cli/internal/output"
+	"github.com/oldwinter/all-cli/internal/telemetry"
 	"github.com/oldwinter/all-cli/internal/tools"
 	"github.com/spf13/cobra"
 )
@@ -42,7 +43,7 @@ passes and 1 when one or more violations are detected.`,
 			if err != nil {
 				var unknownErr *guard.UnknownToolsError
 				if errors.As(err, &unknownErr) {
-					return fmt.Errorf("invalid guard config %s: %w", resolvedPath, unknownToolIDError(unknownErr.IDs))
+					return fmt.Errorf("invalid guard config %s: %w", guard.EscapeControlChars(resolvedPath), unknownToolIDError(unknownErr.IDs))
 				}
 				return err
 			}
@@ -62,7 +63,7 @@ passes and 1 when one or more violations are detected.`,
 
 			if !report.OK {
 				cmd.Root().SilenceErrors = true
-				return errGuardViolations
+				return telemetry.MarkBenignExit(errGuardViolations)
 			}
 			return nil
 		},
@@ -74,11 +75,12 @@ passes and 1 when one or more violations are detected.`,
 }
 
 func printGuardReport(w io.Writer, report guard.Report) {
+	safeConfigPath := guard.EscapeControlChars(report.ConfigPath)
 	if report.OK {
 		fmt.Fprintf(w, "Guard passed: checked=%d passed=%d violations=0 (%s)\n",
 			report.Summary.ToolsChecked,
 			report.Summary.Passed,
-			report.ConfigPath,
+			safeConfigPath,
 		)
 		return
 	}
@@ -88,12 +90,16 @@ func printGuardReport(w io.Writer, report guard.Report) {
 		report.Summary.Passed,
 		report.Summary.Failed,
 		report.Summary.Violations,
-		report.ConfigPath,
+		safeConfigPath,
 	)
 	for _, v := range report.Violations {
-		fmt.Fprintf(w, "- [%s] %s: %s\n", v.Rule, v.ToolID, v.Message)
+		fmt.Fprintf(w, "- [%s] %s: %s\n",
+			guard.EscapeControlChars(v.Rule),
+			guard.EscapeControlChars(v.ToolID),
+			guard.EscapeControlChars(v.Message),
+		)
 		if v.Suggestion != "" {
-			fmt.Fprintf(w, "  fix: %s\n", v.Suggestion)
+			fmt.Fprintf(w, "  fix: %s\n", guard.EscapeControlChars(v.Suggestion))
 		}
 	}
 }

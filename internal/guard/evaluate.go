@@ -3,8 +3,8 @@ package guard
 import (
 	"context"
 	"fmt"
-	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -156,7 +156,7 @@ func checkConfigured(toolID string, summary model.ToolSummary) (Violation, bool)
 	if summary.ConfiguredState == model.ConfiguredUnknown {
 		msg = fmt.Sprintf("%s configuration state is unknown", toolID)
 		if len(summary.Errors) > 0 {
-			msg += ": " + summary.Errors[0]
+			msg += ": " + EscapeControlChars(summary.Errors[0])
 		}
 	}
 	return Violation{
@@ -175,13 +175,14 @@ func checkRequiredFields(toolID string, rule ToolRule, summary model.ToolSummary
 	var violations []Violation
 	for _, field := range fields {
 		pattern := rule.Require[field]
+		safeField := EscapeControlChars(field)
 		if !summary.Installed {
 			violations = append(violations, Violation{
 				ToolID:     toolID,
 				Rule:       RuleRequire,
 				Field:      field,
 				Expected:   pattern,
-				Message:    fmt.Sprintf("%s is not installed; expected %s matching %q", toolID, field, pattern),
+				Message:    fmt.Sprintf("%s is not installed; expected %s matching %q", toolID, safeField, pattern),
 				Suggestion: fmt.Sprintf("all-cli doctor --fix --dry-run --tools %s", toolID),
 			})
 			continue
@@ -193,12 +194,12 @@ func checkRequiredFields(toolID string, rule ToolRule, summary model.ToolSummary
 				Rule:       RuleRequire,
 				Field:      field,
 				Expected:   pattern,
-				Message:    fmt.Sprintf("%s has no current %s (expected %q)", toolID, field, pattern),
+				Message:    fmt.Sprintf("%s has no current %s (expected %q)", toolID, safeField, pattern),
 				Suggestion: suggestFieldFix(toolID, rule, summary, field, pattern),
 			})
 			continue
 		}
-		matched, _ := path.Match(pattern, actual)
+		matched, _ := matchWildcard(pattern, actual)
 		if !matched {
 			violations = append(violations, Violation{
 				ToolID:     toolID,
@@ -206,7 +207,7 @@ func checkRequiredFields(toolID string, rule ToolRule, summary model.ToolSummary
 				Field:      field,
 				Expected:   pattern,
 				Actual:     actual,
-				Message:    fmt.Sprintf("%s %s is %q, expected match for %q", toolID, field, actual, pattern),
+				Message:    fmt.Sprintf("%s %s is %q, expected match for %q", toolID, safeField, actual, pattern),
 				Suggestion: suggestFieldFix(toolID, rule, summary, field, pattern),
 			})
 		}
@@ -226,7 +227,7 @@ func checkForbiddenFields(toolID string, rule ToolRule, summary model.ToolSummar
 		if actual == "" {
 			continue
 		}
-		matched, _ := path.Match(pattern, actual)
+		matched, _ := matchWildcard(pattern, actual)
 		if matched {
 			violations = append(violations, Violation{
 				ToolID:     toolID,
@@ -234,7 +235,7 @@ func checkForbiddenFields(toolID string, rule ToolRule, summary model.ToolSummar
 				Field:      field,
 				Forbidden:  pattern,
 				Actual:     actual,
-				Message:    fmt.Sprintf("%s %s %q matches forbidden pattern %q", toolID, field, actual, pattern),
+				Message:    fmt.Sprintf("%s %s %q matches forbidden pattern %q", toolID, EscapeControlChars(field), actual, pattern),
 				Suggestion: suggestFieldFix(toolID, rule, summary, field, rule.Require[field]),
 			})
 		}
@@ -266,7 +267,7 @@ func suggestGHFix(rule ToolRule, summary model.ToolSummary, field string) string
 	}
 	host := literalPattern(rule.Require["hostname"])
 	if host == "" {
-		host = strings.TrimSpace(summary.Current["hostname"])
+		host = literalPattern(summary.Current["hostname"])
 	}
 	if host == "" {
 		host = "github.com"
@@ -315,12 +316,55 @@ func suggestCloudEnvFix(toolID, target string) string {
 	return fmt.Sprintf("all-cli %s list", toolID)
 }
 
+// literalPattern returns pattern only when it is a single safe identifier
+// suitable for copy-pasteable shell suggestions (no wildcards, leading '-',
+// spaces, quotes, shell metacharacters, or control characters).
 func literalPattern(pattern string) string {
 	pattern = strings.TrimSpace(pattern)
-	if pattern == "" || strings.ContainsAny(pattern, `*?[\`) {
+	if !isSafeSuggestionValue(pattern) {
 		return ""
 	}
 	return pattern
+}
+
+func isSafeSuggestionValue(s string) bool {
+	if s == "" || strings.HasPrefix(s, "-") {
+		return false
+	}
+	for _, r := range s {
+		if !isSafeSuggestionRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isSafeSuggestionRune(r rune) bool {
+	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+		return true
+	}
+	switch r {
+	case '.', '_', ':', '@', '/', '+', '-':
+		return true
+	default:
+		return false
+	}
+}
+
+// EscapeControlChars escapes ASCII C0/DEL and C1 terminal control characters so
+// untrusted config values, paths, or error strings cannot emit raw ANSI escapes
+// or inject fake lines into terminal output.
+func EscapeControlChars(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			quoted := strconv.QuoteRune(r)
+			b.WriteString(quoted[1 : len(quoted)-1])
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func placeholderOr(value, fallback string) string {
