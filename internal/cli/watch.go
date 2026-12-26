@@ -58,7 +58,7 @@ scrolling history instead. JSON is not available for this live view; use
 				return fmt.Errorf("invalid --frames: must be zero or greater, got %d", frames)
 			}
 
-			loader, err := newContextReportLoader(runner, opts.timeouts(), toolsFilter, categoriesFilter)
+			loader, err := newContextReportLoader(runner, opts.timeouts(), opts.evalOptions(), toolsFilter, categoriesFilter)
 			if err != nil {
 				return err
 			}
@@ -78,6 +78,7 @@ scrolling history instead. JSON is not available for this live view; use
 func newContextReportLoader(
 	runner execx.Runner,
 	timeouts timeoutSetting,
+	evalOpts tools.EvalOptions,
 	toolsFilter,
 	categoriesFilter string,
 ) (contextReportLoader, error) {
@@ -97,7 +98,7 @@ func newContextReportLoader(
 	}
 
 	return func(ctx context.Context) (model.StatusReport, error) {
-		report := evaluateStatusRegistry(ctx, contextRegistry, runner, timeouts, nil)
+		report := evaluateStatusRegistry(ctx, contextRegistry, runner, timeouts, evalOpts, nil)
 		installed := make([]model.ToolSummary, 0, len(report.Tools))
 		for _, tool := range report.Tools {
 			if tool.Installed {

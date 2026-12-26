@@ -244,7 +244,7 @@ func TestAdapterSetDefaultProjectErrorMessage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := fakeRunner{results: map[string]execx.CmdResult{"kargo config set-project demo": tt.res}}
+			r := fakeRunner{results: map[string]execx.CmdResult{"kargo config set-project -- demo": tt.res}}
 			err := New(r).SetDefaultProject(context.Background(), "demo")
 			if err == nil || err.Error() != tt.want {
 				t.Fatalf("err = %v, want %q", err, tt.want)

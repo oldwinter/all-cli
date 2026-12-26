@@ -63,7 +63,10 @@ func (a Adapter) ListContexts(ctx context.Context) ([]Context, []string, []strin
 }
 
 func (a Adapter) UseContext(ctx context.Context, contextName string) error {
-	res := a.runner.Run(ctx, "argocd", "context", contextName)
+	if err := execx.ValidateRequiredArg("argocd context", contextName); err != nil {
+		return err
+	}
+	res := a.runner.Run(ctx, "argocd", "context", "--", contextName)
 	if res.Err != nil {
 		errMsg := strings.TrimSpace(res.Stderr)
 		if errMsg == "" {

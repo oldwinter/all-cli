@@ -19,6 +19,7 @@ func newAWSCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	cmd.AddCommand(newAWSStatusCommand(opts, runner))
 	cmd.AddCommand(newAWSCurrentCommand(opts, runner))
 	cmd.AddCommand(newAWSListCommand(opts, runner))
+	cmd.AddCommand(newAWSEnvCommand(opts, runner))
 
 	return cmd
 }

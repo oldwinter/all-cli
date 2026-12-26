@@ -334,9 +334,9 @@ func TestKubectlUsePlainWithNamespace(t *testing.T) {
 	opts := &rootOptions{Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kubectl config use-context prod":                      {},
-			"kubectl config set-context prod --namespace payments": {},
-			"kubectl config current-context":                       {Stdout: "prod\n"},
+			"kubectl config use-context -- prod":                      {},
+			"kubectl config set-context --namespace payments -- prod": {},
+			"kubectl config current-context":                          {Stdout: "prod\n"},
 			"kubectl config view --minify --output jsonpath={..namespace}{\"\\n\"}": {
 				Stdout: "payments\n",
 			},
@@ -361,8 +361,8 @@ func TestKubectlUseJSONSuccessWithoutNamespace(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kubectl config use-context prod": {Stdout: "Switched\n"},
-			"kubectl config current-context":  {Stdout: "prod\n"},
+			"kubectl config use-context -- prod": {Stdout: "Switched\n"},
+			"kubectl config current-context":     {Stdout: "prod\n"},
 			"kubectl config view --minify --output jsonpath={..namespace}{\"\\n\"}": {
 				Stdout: "payments\n",
 			},
@@ -386,7 +386,7 @@ func TestKubectlUseJSONFailureOnContextSwitch(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kubectl config use-context prod": {
+			"kubectl config use-context -- prod": {
 				ExitCode: 1,
 				Err:      assertError("exit status 1"),
 				Stderr:   "context switch failed",
@@ -411,8 +411,8 @@ func TestKubectlUseJSONFailureOnNamespaceSet(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kubectl config use-context prod": {},
-			"kubectl config set-context prod --namespace payments": {
+			"kubectl config use-context -- prod": {},
+			"kubectl config set-context --namespace payments -- prod": {
 				ExitCode: 1,
 				Err:      assertError("exit status 1"),
 				Stderr:   "write failed",

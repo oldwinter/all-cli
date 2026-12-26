@@ -54,6 +54,14 @@ type Runner interface {
 	Run(ctx context.Context, name string, args ...string) CmdResult
 }
 
+// RunnerFunc adapts a function to the Runner interface.
+type RunnerFunc func(ctx context.Context, name string, args ...string) CmdResult
+
+// Run calls f(ctx, name, args...).
+func (f RunnerFunc) Run(ctx context.Context, name string, args ...string) CmdResult {
+	return f(ctx, name, args...)
+}
+
 // DefaultRunner executes commands via os/exec.
 type DefaultRunner struct{}
 

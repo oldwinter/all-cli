@@ -87,16 +87,14 @@ func TestCurrentCommandExitCodeIgnoresUninstalledTools(t *testing.T) {
 		{ID: "aws", Category: "cloud", Binary: "aws", Capabilities: model.Capability{HasContexts: true}},
 		{ID: "docker", Category: "containers", Binary: "docker", Capabilities: model.Capability{HasContexts: true}},
 	})
-	oldEvaluate := evaluateToolSummary
-	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+	stubEvaluateToolSummary(t, func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
 		return model.ToolSummary{
 			ID:           def.ID,
 			Installed:    def.ID == "aws",
 			Capabilities: def.Capabilities,
 			Current:      map[string]string{"profile": "work"},
 		}
-	}
-	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+	})
 	stubShowStatusSpinner(t, false)
 
 	stdout, stderr, err := executeTestCommand(
@@ -225,15 +223,13 @@ func stubCurrentContexts(t *testing.T, contexts map[string]map[string]string) {
 	}
 	stubStatusRegistry(t, defs)
 
-	oldEvaluate := evaluateToolSummary
-	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+	stubEvaluateToolSummary(t, func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
 		return model.ToolSummary{
 			ID:           def.ID,
 			Installed:    true,
 			Capabilities: def.Capabilities,
 			Current:      contexts[def.ID],
 		}
-	}
-	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+	})
 	stubShowStatusSpinner(t, false)
 }

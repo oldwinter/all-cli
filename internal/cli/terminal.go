@@ -46,7 +46,11 @@ func allCliOfflineEnvSet() bool {
 }
 
 func envBoolEnabled(key string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	return parseEnvBool(os.Getenv(key))
+}
+
+func parseEnvBool(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "1", "true", "yes", "on":
 		return true
 	default:

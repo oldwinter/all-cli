@@ -181,7 +181,7 @@ func TestKargoUseJSONSuccess(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kargo config set-project payments": {},
+			"kargo config set-project -- payments": {},
 			"kargo config view": {
 				Stdout: kargoConfigOutput,
 			},
@@ -205,7 +205,7 @@ func TestKargoUseUnsetPlain(t *testing.T) {
 	opts := &rootOptions{Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kargo config set-project ": {},
+			"kargo config set-project -- ": {},
 			"kargo config view": {
 				Stdout: "apiAddress: https://kargo.example.com\n",
 			},
@@ -228,7 +228,7 @@ func TestKargoUsePlainSetProject(t *testing.T) {
 	opts := &rootOptions{Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kargo config set-project payments": {},
+			"kargo config set-project -- payments": {},
 			"kargo config view": {
 				Stdout: kargoConfigOutput,
 			},
@@ -265,7 +265,7 @@ func TestKargoUseJSONFailure(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"kargo config set-project payments": {
+			"kargo config set-project -- payments": {
 				ExitCode: 1,
 				Err:      assertError("exit status 1"),
 				Stderr:   "write failed",

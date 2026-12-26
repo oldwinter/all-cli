@@ -20,8 +20,7 @@ func stubStatusExitCodeRegistry(t *testing.T) {
 		{ID: "aws", DisplayName: "AWS CLI", Category: "cloud", Binary: "aws"},
 		{ID: "gh", DisplayName: "gh", Category: "code", Binary: "gh"},
 	})
-	oldEvaluate := evaluateToolSummary
-	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+	stubEvaluateToolSummary(t, func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
 		switch def.ID {
 		case "aws":
 			return model.ToolSummary{ID: "aws", Category: "cloud", Installed: true, ConfiguredState: model.ConfiguredYes, Configured: true}
@@ -31,8 +30,7 @@ func stubStatusExitCodeRegistry(t *testing.T) {
 			t.Fatalf("unexpected tool %s", def.ID)
 			return model.ToolSummary{}
 		}
-	}
-	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+	})
 	stubShowStatusSpinner(t, false)
 }
 
@@ -127,8 +125,7 @@ func TestStatusCommandExitCodeWithHealthyOnly(t *testing.T) {
 		{ID: "kubectl", DisplayName: "kubectl", Category: "k8s", Binary: "kubectl"},
 		{ID: "gh", DisplayName: "gh", Category: "code", Binary: "gh"},
 	})
-	oldEvaluate := evaluateToolSummary
-	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+	stubEvaluateToolSummary(t, func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
 		switch def.ID {
 		case "aws":
 			return model.ToolSummary{ID: "aws", Category: "cloud", Installed: true, ConfiguredState: model.ConfiguredYes, Configured: true}
@@ -140,8 +137,7 @@ func TestStatusCommandExitCodeWithHealthyOnly(t *testing.T) {
 			t.Fatalf("unexpected tool %s", def.ID)
 			return model.ToolSummary{}
 		}
-	}
-	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+	})
 	stubShowStatusSpinner(t, false)
 
 	// Confirm --installed-only still flags the unconfigured installed tool.
@@ -187,5 +183,53 @@ func TestStatusHelpDocumentsExitCode(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "--exit-code") {
 		t.Fatalf("expected status help to document --exit-code, got:\n%s", out.String())
+	}
+}
+
+func TestStatusCommandExitCodeWithOfflineExemption(t *testing.T) {
+	t.Setenv("ALL_CLI_OFFLINE", "")
+
+	stubStatusRegistry(t, []tools.ToolDefinition{
+		{ID: "gh", DisplayName: "gh", Category: "code", Binary: "gh"},
+		{ID: "vercel", DisplayName: "Vercel CLI", Category: "cloud", Binary: "vercel"},
+	})
+	oldEvalOpts := evaluateToolSummaryWithOptions
+	evaluateToolSummaryWithOptions = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner, _ tools.EvalOptions) model.ToolSummary {
+		if def.ID == "gh" {
+			return model.ToolSummary{
+				ID:              "gh",
+				Category:        "code",
+				Installed:       true,
+				ConfiguredState: model.ConfiguredYes,
+				Configured:      true,
+				Warnings:        []string{tools.OfflineSkippedWarning},
+			}
+		}
+		return model.ToolSummary{
+			ID:              "vercel",
+			Category:        "cloud",
+			Installed:       true,
+			ConfiguredState: model.ConfiguredUnknown,
+			Warnings:        []string{tools.OfflineSkippedWarning},
+		}
+	}
+	t.Cleanup(func() { evaluateToolSummaryWithOptions = oldEvalOpts })
+	stubShowStatusSpinner(t, false)
+
+	opts := &rootOptions{Offline: true, OfflineExplicit: true, Timeout: time.Second}
+	stdout, stderr, err := executeTestCommand(t, newStatusCommand(opts, cliFakeRunner{}), "--tools", "gh", "--summary-only", "--exit-code")
+	if err != nil {
+		t.Fatalf("offline --exit-code on configured tool with only offline warning failed: %v", err)
+	}
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if want := "Summary: 1 tool, 1 installed, 0 need attention\n"; stdout != want {
+		t.Fatalf("stdout = %q, want %q", stdout, want)
+	}
+
+	_, _, err = executeTestCommand(t, newStatusCommand(opts, cliFakeRunner{}), "--tools", "vercel", "--summary-only", "--exit-code")
+	if !errors.Is(err, errStatusNeedsAttention) {
+		t.Fatalf("offline --exit-code on unknown-config tool error = %v, want errStatusNeedsAttention", err)
 	}
 }

@@ -87,6 +87,8 @@ func TestArgFreeCommandsRejectStrayPositionalArgs(t *testing.T) {
 		{name: "fix", args: []string{"fix", "bogus"}},
 		{name: "snapshot", args: []string{"snapshot", "bogus"}},
 		{name: "watch", args: []string{"watch", "bogus"}},
+		{name: "guard", args: []string{"guard", "bogus"}},
+		{name: "profile list", args: []string{"profile", "list", "bogus"}},
 		{name: "version", args: []string{"version", "bogus"}},
 		{name: "options", args: []string{"options", "bogus"}},
 		{name: "surprise", args: []string{"surprise", "bogus"}},
@@ -164,6 +166,9 @@ func TestRootHelpGroupsCommands(t *testing.T) {
 		t.Fatalf("help should list options command, got:\n%s", help)
 	}
 	for _, needle := range []string{
+		"watch",
+		"profile",
+		"guard",
 		"NO_COLOR",
 		"ALL_CLI_NO_PROGRESS",
 		"ALL_CLI_OFFLINE",

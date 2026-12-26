@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,8 +22,7 @@ func TestWatchCommandRefreshesAndReportsChangedContexts(t *testing.T) {
 		{ID: "fd", Category: "navigation", Binary: "fd"},
 	})
 	var calls atomic.Int32
-	oldEvaluate := evaluateToolSummary
-	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+	stubEvaluateToolSummary(t, func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
 		if def.ID != "aws" {
 			t.Fatalf("unexpected tool evaluation: %s", def.ID)
 		}
@@ -36,8 +36,7 @@ func TestWatchCommandRefreshesAndReportsChangedContexts(t *testing.T) {
 			Capabilities: def.Capabilities,
 			Current:      map[string]string{"profile": profile},
 		}
-	}
-	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+	})
 
 	stdout, stderr, err := executeTestCommand(
 		t,
@@ -71,16 +70,14 @@ func TestWatchCommandFirstFrameHasNoChangedLine(t *testing.T) {
 	stubStatusRegistry(t, []tools.ToolDefinition{
 		{ID: "aws", Category: "cloud", Binary: "aws", Capabilities: model.Capability{HasContexts: true}},
 	})
-	oldEvaluate := evaluateToolSummary
-	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+	stubEvaluateToolSummary(t, func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
 		return model.ToolSummary{
 			ID:           def.ID,
 			Installed:    true,
 			Capabilities: def.Capabilities,
 			Current:      map[string]string{"profile": "work"},
 		}
-	}
-	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+	})
 
 	stdout, _, err := executeTestCommand(
 		t,
@@ -175,16 +172,14 @@ func TestWatchCommandSkipsANSIClearOnNonTTYBuffer(t *testing.T) {
 	stubStatusRegistry(t, []tools.ToolDefinition{
 		{ID: "aws", Category: "cloud", Binary: "aws", Capabilities: model.Capability{HasContexts: true}},
 	})
-	oldEvaluate := evaluateToolSummary
-	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+	stubEvaluateToolSummary(t, func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
 		return model.ToolSummary{
 			ID:           def.ID,
 			Installed:    true,
 			Capabilities: def.Capabilities,
 			Current:      map[string]string{"profile": "work"},
 		}
-	}
-	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+	})
 
 	// Omit --no-clear; writing to a non-TTY buffer must still avoid ANSI clear escapes.
 	stdout, stderr, err := executeTestCommand(
@@ -328,4 +323,71 @@ func TestRootRegistersWatchAsPrimaryCommand(t *testing.T) {
 	if watch.Name() != "watch" || watch.GroupID != "primary" {
 		t.Fatalf("unexpected watch registration: name=%q group=%q", watch.Name(), watch.GroupID)
 	}
+}
+
+func TestWatchCommandOfflineMakesZeroNetworkCalls(t *testing.T) {
+	ghDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ghDir, "hosts.yml"), []byte("github.com:\n  git_protocol: ssh\n  user: octocat\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	t.Setenv("GH_CONFIG_DIR", ghDir)
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+
+	ghDef, ok := tools.FindByID("gh")
+	if !ok {
+		t.Fatal("gh definition missing")
+	}
+	ghDef.Binary = "go"
+	stubStatusRegistry(t, []tools.ToolDefinition{ghDef})
+
+	t.Run("explicit --offline flag", func(t *testing.T) {
+		t.Setenv("ALL_CLI_OFFLINE", "")
+		runner := &panicOnRunRunner{}
+		opts := &rootOptions{Offline: true, OfflineExplicit: true, Timeout: time.Second}
+		stdout, stderr, err := executeTestCommand(
+			t,
+			newWatchCommand(opts, runner),
+			"--tools", "gh",
+			"--frames", "1",
+			"--no-clear",
+		)
+		if err != nil {
+			t.Fatalf("watch --offline: %v", err)
+		}
+		if stderr != "" {
+			t.Fatalf("expected empty stderr, got %q", stderr)
+		}
+		if runner.count() != 0 {
+			t.Fatalf("watch --offline invoked external commands %d times: %#v", runner.count(), runner.calls)
+		}
+		if !strings.Contains(stdout, "gh") || !strings.Contains(stdout, "octocat") {
+			t.Fatalf("expected local gh context in watch output, got:\n%s", stdout)
+		}
+	})
+
+	t.Run("ALL_CLI_OFFLINE env", func(t *testing.T) {
+		t.Setenv("ALL_CLI_OFFLINE", "1")
+		runner := &panicOnRunRunner{}
+		opts := &rootOptions{Timeout: time.Second}
+		stdout, stderr, err := executeTestCommand(
+			t,
+			newWatchCommand(opts, runner),
+			"--tools", "gh",
+			"--frames", "1",
+			"--no-clear",
+		)
+		if err != nil {
+			t.Fatalf("watch with ALL_CLI_OFFLINE=1: %v", err)
+		}
+		if stderr != "" {
+			t.Fatalf("expected empty stderr, got %q", stderr)
+		}
+		if runner.count() != 0 {
+			t.Fatalf("watch with ALL_CLI_OFFLINE=1 invoked external commands %d times: %#v", runner.count(), runner.calls)
+		}
+		if !strings.Contains(stdout, "gh") || !strings.Contains(stdout, "octocat") {
+			t.Fatalf("expected local gh context in watch output, got:\n%s", stdout)
+		}
+	})
 }

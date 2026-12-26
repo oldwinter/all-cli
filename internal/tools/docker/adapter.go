@@ -83,7 +83,10 @@ func (a Adapter) ListContexts(ctx context.Context) ([]Context, []string, []strin
 }
 
 func (a Adapter) UseContext(ctx context.Context, contextName string) error {
-	res := a.runner.Run(ctx, "docker", "context", "use", contextName)
+	if err := execx.ValidateRequiredArg("docker context", contextName); err != nil {
+		return err
+	}
+	res := a.runner.Run(ctx, "docker", "context", "use", "--", contextName)
 	if res.Err != nil {
 		cause := execx.ErrMessage(res)
 		if cause == "" {

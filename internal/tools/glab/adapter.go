@@ -145,10 +145,10 @@ func (a Adapter) GlobalHost(ctx context.Context) (string, []string, []string, er
 
 func (a Adapter) UseHost(ctx context.Context, host string) (string, error) {
 	host = strings.TrimSpace(host)
-	if host == "" {
-		return "", fmt.Errorf("host is required")
+	if err := execx.ValidateRequiredArg("host", host); err != nil {
+		return "", err
 	}
-	res := a.runner.Run(ctx, "glab", "config", "set", "host", host)
+	res := a.runner.Run(ctx, "glab", "config", "set", "--", "host", host)
 	if res.Err != nil {
 		return "", fmt.Errorf("glab config set host %q failed (exit=%d): %s", host, res.ExitCode, strings.TrimSpace(res.Stderr))
 	}

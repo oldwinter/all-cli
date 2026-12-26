@@ -72,7 +72,10 @@ func (a Adapter) ListContexts(ctx context.Context) ([]string, []string, []string
 }
 
 func (a Adapter) UseContext(ctx context.Context, contextName string) error {
-	res := a.runner.Run(ctx, "kubectl", "config", "use-context", contextName)
+	if err := execx.ValidateRequiredArg("kubectl context", contextName); err != nil {
+		return err
+	}
+	res := a.runner.Run(ctx, "kubectl", "config", "use-context", "--", contextName)
 	if res.Err != nil {
 		return fmt.Errorf("kubectl config use-context %q failed (exit=%d): %s", contextName, res.ExitCode, execx.ErrMessage(res))
 	}
@@ -80,7 +83,13 @@ func (a Adapter) UseContext(ctx context.Context, contextName string) error {
 }
 
 func (a Adapter) SetNamespaceForContext(ctx context.Context, contextName, namespace string) error {
-	res := a.runner.Run(ctx, "kubectl", "config", "set-context", contextName, "--namespace", namespace)
+	if err := execx.ValidateRequiredArg("kubectl context", contextName); err != nil {
+		return err
+	}
+	if err := execx.ValidateRequiredArg("kubectl namespace", namespace); err != nil {
+		return err
+	}
+	res := a.runner.Run(ctx, "kubectl", "config", "set-context", "--namespace", namespace, "--", contextName)
 	if res.Err != nil {
 		return fmt.Errorf("kubectl config set-context %q --namespace %q failed (exit=%d): %s", contextName, namespace, res.ExitCode, execx.ErrMessage(res))
 	}
@@ -88,6 +97,9 @@ func (a Adapter) SetNamespaceForContext(ctx context.Context, contextName, namesp
 }
 
 func (a Adapter) SetNamespaceForCurrentContext(ctx context.Context, namespace string) error {
+	if err := execx.ValidateRequiredArg("kubectl namespace", namespace); err != nil {
+		return err
+	}
 	res := a.runner.Run(ctx, "kubectl", "config", "set-context", "--current", "--namespace", namespace)
 	if res.Err != nil {
 		return fmt.Errorf("kubectl config set-context --current --namespace %q failed (exit=%d): %s", namespace, res.ExitCode, execx.ErrMessage(res))
