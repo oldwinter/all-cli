@@ -26,6 +26,9 @@ func TestOptionsCommandOutputsPersistentFlagsAsText(t *testing.T) {
 	if !strings.Contains(got, "no_progress=false") {
 		t.Fatalf("expected no_progress=false in output, got:\n%s", got)
 	}
+	if !strings.Contains(got, "offline=false") {
+		t.Fatalf("expected offline=false in output, got:\n%s", got)
+	}
 	if !strings.Contains(got, "timeout=7s") {
 		t.Fatalf("expected timeout=7s in output, got:\n%s", got)
 	}
@@ -103,6 +106,7 @@ func TestOptionsReportCoversEveryPersistentFlag(t *testing.T) {
 	want := map[string]string{
 		"json":        "json",
 		"no-progress": "no_progress",
+		"offline":     "offline",
 		"timeout":     "timeout",
 	}
 	persistent := root.PersistentFlags()
@@ -120,7 +124,7 @@ func TestRootOptionsCommandUsesPersistentJSONFlag(t *testing.T) {
 	t.Parallel()
 
 	cmd := NewRootCommand()
-	cmd.SetArgs([]string{"--json", "--no-progress", "--timeout", "9s", "options"})
+	cmd.SetArgs([]string{"--json", "--no-progress", "--offline", "--timeout", "9s", "options"})
 	var out strings.Builder
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -132,7 +136,7 @@ func TestRootOptionsCommandUsesPersistentJSONFlag(t *testing.T) {
 	if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
 		t.Fatalf("decode root options JSON: %v\n%s", err, out.String())
 	}
-	if !got.JSON || !got.NoProgress || got.Timeout != "9s" {
+	if !got.JSON || !got.NoProgress || !got.Offline || got.Timeout != "9s" {
 		t.Fatalf("unexpected root options report: %#v", got)
 	}
 }

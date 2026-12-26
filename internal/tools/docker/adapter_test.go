@@ -453,7 +453,7 @@ func TestCurrentErrorWithoutCauseOmitsSuffix(t *testing.T) {
 func TestUseContextSucceeds(t *testing.T) {
 	runner := dockerFakeRunner{
 		results: map[string]execx.CmdResult{
-			"docker context use prod": {Stdout: "prod\n"},
+			"docker context use -- prod": {Stdout: "prod\n"},
 		},
 	}
 	if err := New(runner).UseContext(context.Background(), "prod"); err != nil {
@@ -464,7 +464,7 @@ func TestUseContextSucceeds(t *testing.T) {
 func TestUseContextErrorWithoutCauseOmitsSuffix(t *testing.T) {
 	runner := dockerFakeRunner{
 		results: map[string]execx.CmdResult{
-			"docker context use prod": {ExitCode: 1, Err: errors.New("")},
+			"docker context use -- prod": {ExitCode: 1, Err: errors.New("")},
 		},
 	}
 	err := New(runner).UseContext(context.Background(), "prod")
@@ -524,7 +524,7 @@ func TestPullImage(t *testing.T) {
 func TestUseContextMissingDockerBinaryIncludesCause(t *testing.T) {
 	runner := dockerFakeRunner{
 		results: map[string]execx.CmdResult{
-			"docker context use prod": {
+			"docker context use -- prod": {
 				ExitCode: 1,
 				Stderr:   "",
 				Err:      errors.New(`exec: "docker": executable file not found in $PATH`),
@@ -540,5 +540,22 @@ func TestUseContextMissingDockerBinaryIncludesCause(t *testing.T) {
 	}
 	if strings.HasSuffix(err.Error(), ": ") {
 		t.Fatalf("use error has empty cause suffix: %q", err.Error())
+	}
+}
+
+func TestUseContextRejectsFlagInjection(t *testing.T) {
+	called := 0
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		called++
+		return execx.CmdResult{}
+	})
+	a := New(runner)
+	for _, bad := range []string{"--help", "-H", "bad\x1b[31m", ""} {
+		if err := a.UseContext(context.Background(), bad); err == nil {
+			t.Errorf("UseContext(%q) = nil, want error", bad)
+		}
+	}
+	if called != 0 {
+		t.Fatalf("expected 0 runner calls on rejected args, got %d", called)
 	}
 }

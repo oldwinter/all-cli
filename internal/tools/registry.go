@@ -2,8 +2,6 @@ package tools
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,13 +14,19 @@ import (
 	"github.com/oldwinter/all-cli/internal/tools/docker"
 	"github.com/oldwinter/all-cli/internal/tools/gh"
 	"github.com/oldwinter/all-cli/internal/tools/glab"
+	"github.com/oldwinter/all-cli/internal/tools/herdr"
 	"github.com/oldwinter/all-cli/internal/tools/k9s"
 	"github.com/oldwinter/all-cli/internal/tools/kargo"
 	"github.com/oldwinter/all-cli/internal/tools/kubectl"
+	"github.com/oldwinter/all-cli/internal/tools/linear"
+	"github.com/oldwinter/all-cli/internal/tools/magpie"
 	"github.com/oldwinter/all-cli/internal/tools/mise"
 	"github.com/oldwinter/all-cli/internal/tools/netlify"
+	"github.com/oldwinter/all-cli/internal/tools/obsidian"
 	"github.com/oldwinter/all-cli/internal/tools/opencli"
+	"github.com/oldwinter/all-cli/internal/tools/orca"
 	"github.com/oldwinter/all-cli/internal/tools/railway"
+	"github.com/oldwinter/all-cli/internal/tools/rclone"
 	"github.com/oldwinter/all-cli/internal/tools/vercel"
 	"github.com/oldwinter/all-cli/internal/tools/wrangler"
 )
@@ -130,10 +134,19 @@ type ToolDefinition struct {
 	// Zero means "no tool-specific default": the global --timeout applies.
 	Timeout time.Duration
 
+	// NeedsNetwork marks tools whose standard ConfigCheck or Current command
+	// performs network I/O (or remote IPC). In --offline mode EvaluateWithOptions
+	// never invokes ConfigCheck/Current for these tools and uses
+	// OfflineConfigCheck/OfflineCurrent instead.
+	NeedsNetwork bool
+
 	Capabilities model.Capability
 
-	ConfigCheck func(ctx context.Context, runner execx.Runner, installed bool) (model.ConfiguredState, []string, []string)
-	Current     func(ctx context.Context, runner execx.Runner, installed bool) (map[string]string, []string, []string)
+	ConfigCheck        func(ctx context.Context, runner execx.Runner, installed bool) (model.ConfiguredState, []string, []string)
+	Current            func(ctx context.Context, runner execx.Runner, installed bool) (map[string]string, []string, []string)
+	OfflineConfigCheck func(ctx context.Context, installed bool) (model.ConfiguredState, []string, []string)
+	OfflineCurrent     func(ctx context.Context, installed bool) (map[string]string, []string, []string)
+	CredentialStorage  func(ctx context.Context, runner execx.Runner, installed bool, offline bool) model.CredentialStorageKind
 }
 
 func buildDefaultRegistrySlice() []ToolDefinition {
@@ -152,7 +165,7 @@ func buildDefaultRegistrySlice() []ToolDefinition {
 		toolNA("uv", "uv", "env", "uv"),
 		toolNA("just", "just", "env", "just"),
 
-		toolNA("obsidian", "Obsidian", "notes", "obsidian"),
+		obsidianTool(),
 
 		toolNA("yazi", "Yazi", "tui", "yazi"),
 		k9sTool(),
@@ -178,7 +191,7 @@ func buildDefaultRegistrySlice() []ToolDefinition {
 
 		ghTool(),
 		glabTool(),
-		toolNA("linear", "Linear CLI", "code", "linear"),
+		linearTool(),
 
 		toolNA("claude", "Claude Code", "ai", "claude"),
 		toolNA("codex", "Codex CLI", "ai", "codex"),
@@ -188,11 +201,14 @@ func buildDefaultRegistrySlice() []ToolDefinition {
 		toolNA("grok", "Grok CLI", "ai", "grok"),
 		toolNA("ccusage", "ccusage", "ai", "ccusage"),
 		toolNA("litellm-proxy", "LiteLLM Proxy", "ai", "litellm-proxy"),
+		orcaTool(),
+		magpieTool(),
+		herdrTool(),
 		opencliTool(),
 
 		toolNA("simplex-cli", "simplex-cli", "internal", "simplex-cli"),
 
-		toolFileConfigured("rclone", "rclone", "transfer", "rclone", rcloneConfigured),
+		rcloneTool(),
 		kargoTool(),
 		argocdTool(),
 
@@ -280,159 +296,293 @@ func k9sTool() ToolDefinition {
 	)
 }
 
+func withNetworkOffline(
+	def ToolDefinition,
+	offlineCfg func() (model.ConfiguredState, []string, []string),
+	offlineCur func() (map[string]string, []string, []string),
+	credStorage func(context.Context, execx.Runner, bool) model.CredentialStorageKind,
+) ToolDefinition {
+	def.NeedsNetwork = true
+	if offlineCfg != nil {
+		def.OfflineConfigCheck = func(_ context.Context, installed bool) (model.ConfiguredState, []string, []string) {
+			if !installed {
+				return model.ConfiguredUnknown, nil, nil
+			}
+			return offlineCfg()
+		}
+	}
+	if offlineCur != nil {
+		def.OfflineCurrent = func(_ context.Context, installed bool) (map[string]string, []string, []string) {
+			if !installed {
+				return nil, nil, nil
+			}
+			return offlineCur()
+		}
+	}
+	if credStorage != nil {
+		def.CredentialStorage = func(ctx context.Context, runner execx.Runner, _ bool, offline bool) model.CredentialStorageKind {
+			return credStorage(ctx, runner, offline)
+		}
+	}
+	return def
+}
+
+func withLocalCredentialStorage(def ToolDefinition, fn func() model.CredentialStorageKind) ToolDefinition {
+	def.CredentialStorage = func(_ context.Context, _ execx.Runner, _ bool, _ bool) model.CredentialStorageKind {
+		return fn()
+	}
+	return def
+}
+
 func dockerTool() ToolDefinition {
-	return toolFromAdapter("docker", "docker", "containers", "docker",
-		model.Capability{HasContexts: true, CanSwitch: true},
-		func(r execx.Runner) ToolAdapter { return docker.New(r) },
+	return withLocalCredentialStorage(
+		toolFromAdapter("docker", "docker", "containers", "docker",
+			model.Capability{HasContexts: true, CanSwitch: true},
+			func(r execx.Runner) ToolAdapter { return docker.New(r) },
+		),
+		func() model.CredentialStorageKind { return dockerCredentialStorage(defaultLocalProbeEnv()) },
 	)
 }
 
 func ghTool() ToolDefinition {
-	return toolFromAdapter("gh", "gh", "code", "gh",
-		model.Capability{HasContexts: true, CanSwitch: true},
-		func(r execx.Runner) ToolAdapter { return gh.New(r) },
+	return withNetworkOffline(
+		toolFromAdapter("gh", "gh", "code", "gh",
+			model.Capability{HasContexts: true, CanSwitch: true},
+			func(r execx.Runner) ToolAdapter { return gh.New(r) },
+		),
+		func() (model.ConfiguredState, []string, []string) { return ghOfflineConfigured(defaultLocalProbeEnv()) },
+		func() (map[string]string, []string, []string) { return ghOfflineCurrent(defaultLocalProbeEnv()) },
+		func(ctx context.Context, runner execx.Runner, offline bool) model.CredentialStorageKind {
+			return ghCredentialStorage(ctx, runner, offline, defaultLocalProbeEnv())
+		},
 	)
 }
 
 func glabTool() ToolDefinition {
-	return toolFromAdapter("glab", "glab", "code", "glab",
-		model.Capability{HasContexts: true, CanSwitch: true},
-		func(r execx.Runner) ToolAdapter { return glab.New(r) },
+	return withNetworkOffline(
+		toolFromAdapter("glab", "glab", "code", "glab",
+			model.Capability{HasContexts: true, CanSwitch: true},
+			func(r execx.Runner) ToolAdapter { return glab.New(r) },
+		),
+		func() (model.ConfiguredState, []string, []string) {
+			return glabOfflineConfigured(defaultLocalProbeEnv())
+		},
+		func() (map[string]string, []string, []string) { return glabOfflineCurrent(defaultLocalProbeEnv()) },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return glabCredentialStorage(defaultLocalProbeEnv())
+		},
 	)
 }
 
-// rcloneConfigCandidates returns the paths rclone itself would use, most
-// specific first.
-//
-// rclone follows the OS config-directory convention rather than a hardcoded
-// ~/.config path, so on Windows the real location is
-// %APPDATA%\rclone\rclone.conf and on macOS it is
-// ~/Library/Application Support/rclone/rclone.conf. Checking only the XDG path
-// made a correctly configured rclone report as unconfigured on both platforms.
+func linearTool() ToolDefinition {
+	return withNetworkOffline(
+		toolFromAdapter("linear", "Linear CLI", "code", "linear",
+			model.Capability{HasContexts: true},
+			func(r execx.Runner) ToolAdapter { return linear.New(r) },
+		),
+		func() (model.ConfiguredState, []string, []string) { return linear.New(nil).OfflineConfigured() },
+		func() (map[string]string, []string, []string) { return linear.New(nil).OfflineCurrent() },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return linear.New(nil).CredentialStorage()
+		},
+	)
+}
+
+func obsidianTool() ToolDefinition {
+	return toolFromAdapter("obsidian", "Obsidian", "notes", "obsidian",
+		model.Capability{HasContexts: true},
+		func(_ execx.Runner) ToolAdapter { return obsidian.New() },
+	)
+}
+
+func rcloneTool() ToolDefinition {
+	return withLocalCredentialStorage(
+		toolFromAdapter("rclone", "rclone", "transfer", "rclone",
+			model.Capability{HasContexts: true},
+			func(_ execx.Runner) ToolAdapter { return rclone.New() },
+		),
+		func() model.CredentialStorageKind { return rclone.New().CredentialStorage() },
+	)
+}
+
+func orcaTool() ToolDefinition {
+	return withNetworkOffline(
+		toolFromAdapter("orca", "Orca", "ai", "orca",
+			model.Capability{HasContexts: true},
+			func(r execx.Runner) ToolAdapter { return orca.New(r) },
+		),
+		func() (model.ConfiguredState, []string, []string) { return orca.New(nil).OfflineConfigured() },
+		func() (map[string]string, []string, []string) { return orca.New(nil).OfflineCurrent() },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return orca.New(nil).CredentialStorage()
+		},
+	)
+}
+
+func magpieTool() ToolDefinition {
+	return withNetworkOffline(
+		toolFromAdapter("magpie", "Magpie", "ai", "magpie",
+			model.Capability{HasContexts: true},
+			func(r execx.Runner) ToolAdapter { return magpie.New(r) },
+		),
+		func() (model.ConfiguredState, []string, []string) { return magpie.New(nil).OfflineConfigured() },
+		func() (map[string]string, []string, []string) { return magpie.New(nil).OfflineCurrent() },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return magpie.New(nil).CredentialStorage()
+		},
+	)
+}
+
+func herdrTool() ToolDefinition {
+	return withNetworkOffline(
+		toolFromAdapter("herdr", "Herdr", "ai", "herdr",
+			model.Capability{HasContexts: true},
+			func(r execx.Runner) ToolAdapter { return herdr.New(r) },
+		),
+		func() (model.ConfiguredState, []string, []string) { return herdr.New(nil).OfflineConfigured() },
+		func() (map[string]string, []string, []string) { return herdr.New(nil).OfflineCurrent() },
+		nil,
+	)
+}
+
 func rcloneConfigCandidates() ([]string, error) {
-	var candidates []string
-
-	if configDir, err := os.UserConfigDir(); err == nil && configDir != "" {
-		candidates = append(candidates, filepath.Join(configDir, "rclone", "rclone.conf"))
-	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		if len(candidates) > 0 {
-			return candidates, nil
-		}
-		return nil, err
-	}
-	candidates = append(candidates,
-		// Explicit override rclone honors on every platform.
-		filepath.Join(home, ".rclone.conf"),
-		// XDG location, kept for Linux setups that predate UserConfigDir.
-		filepath.Join(home, ".config", "rclone", "rclone.conf"),
-	)
-	return candidates, nil
+	return rclone.ConfigCandidates()
 }
 
-// rcloneConfiguredIn reports whether any candidate path exists. It is a pure
-// function of its input so it can be tested without touching the environment.
 func rcloneConfiguredIn(candidates []string) (bool, []string, []string) {
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			return true, nil, nil
-		}
-	}
-	return false, nil, nil
-}
-
-func rcloneConfigured() (bool, []string, []string) {
-	candidates, err := rcloneConfigCandidates()
-	if err != nil {
-		return false, nil, []string{err.Error()}
-	}
-	return rcloneConfiguredIn(candidates)
+	return rclone.ConfiguredIn(candidates)
 }
 
 func awsTool() ToolDefinition {
-	return toolFromAdapter("aws", "AWS CLI", "cloud", "aws",
-		model.Capability{HasContexts: true},
-		func(r execx.Runner) ToolAdapter { return aws.New(r) },
+	return withLocalCredentialStorage(
+		toolFromAdapter("aws", "AWS CLI", "cloud", "aws",
+			model.Capability{HasContexts: true},
+			func(r execx.Runner) ToolAdapter { return aws.New(r) },
+		),
+		func() model.CredentialStorageKind { return awsCredentialStorage(defaultLocalProbeEnv()) },
 	)
 }
 
 func aliyunTool() ToolDefinition {
-	return toolFromAdapter("aliyun", "Aliyun CLI", "cloud", "aliyun",
-		model.Capability{HasContexts: true},
-		func(r execx.Runner) ToolAdapter { return aliyun.New(r) },
+	return withLocalCredentialStorage(
+		toolFromAdapter("aliyun", "Aliyun CLI", "cloud", "aliyun",
+			model.Capability{HasContexts: true},
+			func(r execx.Runner) ToolAdapter { return aliyun.New(r) },
+		),
+		func() model.CredentialStorageKind { return aliyunCredentialStorage(defaultLocalProbeEnv()) },
 	)
 }
 
 func wranglerTool() ToolDefinition {
-	def := toolFromAdapter("wrangler", "wrangler", "cloud", "wrangler",
-		model.Capability{HasContexts: true},
-		func(r execx.Runner) ToolAdapter { return wrangler.New(r) },
+	def := withNetworkOffline(
+		toolFromAdapter("wrangler", "wrangler", "cloud", "wrangler",
+			model.Capability{HasContexts: true},
+			func(r execx.Runner) ToolAdapter { return wrangler.New(r) },
+		),
+		func() (model.ConfiguredState, []string, []string) {
+			return wranglerOfflineConfigured(defaultLocalProbeEnv())
+		},
+		func() (map[string]string, []string, []string) { return wranglerOfflineCurrent(defaultLocalProbeEnv()) },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return wranglerCredentialStorage(defaultLocalProbeEnv())
+		},
 	)
 	def.Timeout = 10 * time.Second
 	return def
 }
 
 func vercelTool() ToolDefinition {
-	return cloudWhoamiTool(
-		"vercel",
-		"Vercel CLI",
-		func(ctx context.Context, runner execx.Runner) (vercel.Whoami, []string, []string, error) {
-			return vercel.New(runner).Whoami(ctx)
+	return withNetworkOffline(
+		cloudWhoamiTool(
+			"vercel",
+			"Vercel CLI",
+			func(ctx context.Context, runner execx.Runner) (vercel.Whoami, []string, []string, error) {
+				return vercel.New(runner).Whoami(ctx)
+			},
+			func(who vercel.Whoami) bool {
+				return strings.TrimSpace(who.Username) != "" || strings.TrimSpace(who.Email) != ""
+			},
+			func(ctx context.Context, runner execx.Runner) (map[string]string, []string, []string, error) {
+				return vercel.New(runner).Current(ctx)
+			},
+		),
+		func() (model.ConfiguredState, []string, []string) {
+			return vercelOfflineConfigured(defaultLocalProbeEnv())
 		},
-		func(who vercel.Whoami) bool {
-			return strings.TrimSpace(who.Username) != "" || strings.TrimSpace(who.Email) != ""
-		},
-		func(ctx context.Context, runner execx.Runner) (map[string]string, []string, []string, error) {
-			return vercel.New(runner).Current(ctx)
+		func() (map[string]string, []string, []string) { return vercelOfflineCurrent(defaultLocalProbeEnv()) },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return vercelCredentialStorage(defaultLocalProbeEnv())
 		},
 	)
 }
 
 func railwayTool() ToolDefinition {
-	return cloudWhoamiTool(
-		"railway",
-		"Railway CLI",
-		func(ctx context.Context, runner execx.Runner) (railway.Whoami, []string, []string, error) {
-			return railway.New(runner).Whoami(ctx)
+	return withNetworkOffline(
+		cloudWhoamiTool(
+			"railway",
+			"Railway CLI",
+			func(ctx context.Context, runner execx.Runner) (railway.Whoami, []string, []string, error) {
+				return railway.New(runner).Whoami(ctx)
+			},
+			func(who railway.Whoami) bool {
+				return strings.TrimSpace(who.Email) != ""
+			},
+			func(ctx context.Context, runner execx.Runner) (map[string]string, []string, []string, error) {
+				return railway.New(runner).Current(ctx)
+			},
+		),
+		func() (model.ConfiguredState, []string, []string) {
+			return railwayOfflineConfigured(defaultLocalProbeEnv())
 		},
-		func(who railway.Whoami) bool {
-			return strings.TrimSpace(who.Email) != ""
-		},
-		func(ctx context.Context, runner execx.Runner) (map[string]string, []string, []string, error) {
-			return railway.New(runner).Current(ctx)
+		func() (map[string]string, []string, []string) { return railwayOfflineCurrent(defaultLocalProbeEnv()) },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return railwayCredentialStorage(defaultLocalProbeEnv())
 		},
 	)
 }
 
 func netlifyTool() ToolDefinition {
-	return cloudWhoamiTool(
-		"netlify",
-		"Netlify CLI",
-		func(ctx context.Context, runner execx.Runner) (netlify.CurrentUser, []string, []string, error) {
-			return netlify.New(runner).CurrentUser(ctx)
+	return withNetworkOffline(
+		cloudWhoamiTool(
+			"netlify",
+			"Netlify CLI",
+			func(ctx context.Context, runner execx.Runner) (netlify.CurrentUser, []string, []string, error) {
+				return netlify.New(runner).CurrentUser(ctx)
+			},
+			func(user netlify.CurrentUser) bool {
+				return strings.TrimSpace(user.ID) != "" || strings.TrimSpace(user.Email) != ""
+			},
+			func(ctx context.Context, runner execx.Runner) (map[string]string, []string, []string, error) {
+				return netlify.New(runner).Current(ctx)
+			},
+		),
+		func() (model.ConfiguredState, []string, []string) {
+			return netlifyOfflineConfigured(defaultLocalProbeEnv())
 		},
-		func(user netlify.CurrentUser) bool {
-			return strings.TrimSpace(user.ID) != "" || strings.TrimSpace(user.Email) != ""
-		},
-		func(ctx context.Context, runner execx.Runner) (map[string]string, []string, []string, error) {
-			return netlify.New(runner).Current(ctx)
+		func() (map[string]string, []string, []string) { return netlifyOfflineCurrent(defaultLocalProbeEnv()) },
+		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return netlifyCredentialStorage(defaultLocalProbeEnv())
 		},
 	)
 }
 
 func kargoTool() ToolDefinition {
-	return toolFromAdapter("kargo", "kargo", "cicd", "kargo",
-		model.Capability{HasContexts: true, CanSwitch: true},
-		func(r execx.Runner) ToolAdapter { return kargo.New(r) },
+	return withLocalCredentialStorage(
+		toolFromAdapter("kargo", "kargo", "cicd", "kargo",
+			model.Capability{HasContexts: true, CanSwitch: true},
+			func(r execx.Runner) ToolAdapter { return kargo.New(r) },
+		),
+		func() model.CredentialStorageKind { return kargoCredentialStorage(defaultLocalProbeEnv()) },
 	)
 }
 
 func argocdTool() ToolDefinition {
-	return toolFromAdapter("argocd", "Argo CD", "cicd", "argocd",
-		model.Capability{HasContexts: true, CanSwitch: true},
-		func(r execx.Runner) ToolAdapter { return argocd.New(r) },
+	return withLocalCredentialStorage(
+		toolFromAdapter("argocd", "Argo CD", "cicd", "argocd",
+			model.Capability{HasContexts: true, CanSwitch: true},
+			func(r execx.Runner) ToolAdapter { return argocd.New(r) },
+		),
+		func() model.CredentialStorageKind { return argocdCredentialStorage(defaultLocalProbeEnv()) },
 	)
 }
 

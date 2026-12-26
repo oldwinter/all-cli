@@ -343,6 +343,25 @@ func TestSanitizeGHAuthErrorStripsUsage(t *testing.T) {
 	}
 }
 
+func TestUseAccountRejectsFlagInjection(t *testing.T) {
+	t.Parallel()
+	called := 0
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		called++
+		return execx.CmdResult{}
+	})
+	a := New(runner)
+	if err := a.UseAccount(context.Background(), "--help", "alice"); err == nil {
+		t.Fatal("expected error for leading-dash hostname")
+	}
+	if err := a.UseAccount(context.Background(), "github.com", "--user"); err == nil {
+		t.Fatal("expected error for leading-dash user")
+	}
+	if called != 0 {
+		t.Fatalf("expected 0 runner calls, got %d", called)
+	}
+}
+
 func containsUnknownJSON(groups ...[]string) bool {
 	for _, group := range groups {
 		for _, item := range group {

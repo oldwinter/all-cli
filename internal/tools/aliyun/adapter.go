@@ -4,10 +4,15 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/oldwinter/all-cli/internal/execx"
 )
+
+// EnvProfile is the canonical Alibaba Cloud CLI environment variable for
+// overriding the active profile.
+const EnvProfile = "ALIBABA_CLOUD_PROFILE"
 
 type Adapter struct {
 	runner execx.Runner
@@ -38,6 +43,17 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 	if err != nil {
 		return nil, warnings, errs, err
 	}
+
+	if envProfile := currentEnvProfile(); envProfile != "" {
+		for i := range profiles {
+			if profiles[i].Name == envProfile {
+				return profileCurrentMap(&profiles[i]), warnings, errs, nil
+			}
+		}
+		warnings = append(warnings, fmt.Sprintf("environment profile %q not found in aliyun configure list", envProfile))
+		return map[string]string{"profile": envProfile}, warnings, errs, nil
+	}
+
 	if len(profiles) == 0 {
 		return nil, warnings, errs, nil
 	}
@@ -54,6 +70,19 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 		warnings = append(warnings, "no current aliyun profile marked; using the first profile")
 	}
 
+	return profileCurrentMap(cur), warnings, errs, nil
+}
+
+func currentEnvProfile() string {
+	// Precedence matches upstream aliyun/aliyun-cli config/configuration.go.
+	return execx.FirstNonEmpty(
+		os.Getenv("ALIBABACLOUD_PROFILE"),
+		os.Getenv(EnvProfile),
+		os.Getenv("ALICLOUD_PROFILE"),
+	)
+}
+
+func profileCurrentMap(cur *Profile) map[string]string {
 	out := map[string]string{
 		"profile": cur.Name,
 	}
@@ -66,7 +95,7 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 	if strings.TrimSpace(cur.Valid) != "" {
 		out["valid"] = cur.Valid
 	}
-	return out, warnings, errs, nil
+	return out
 }
 
 func (a Adapter) ListProfiles(ctx context.Context) ([]Profile, []string, []string, error) {

@@ -160,10 +160,46 @@ func TestMetadataSwitchIDsMatchMetadataForTool(t *testing.T) {
 			t.Errorf("%q is in both naToolPurposes and metadataSwitchIDs; the map wins, "+
 				"so the switch case is unreachable", id)
 		}
+		if _, inBuilders := toolMetadataBuilders[id]; !inBuilders {
+			t.Errorf("%q is listed in metadataSwitchIDs but missing from toolMetadataBuilders", id)
+		}
 		if reflect.DeepEqual(MetadataForTool(id), fallback) {
 			t.Errorf("%q is listed in metadataSwitchIDs but MetadataForTool returns the "+
 				"generic fallback for it; the switch case is missing or misspelled", id)
 		}
+	}
+	for id := range toolMetadataBuilders {
+		if !seen[id] {
+			t.Errorf("%q exists in toolMetadataBuilders but is missing from metadataSwitchIDs", id)
+		}
+	}
+}
+
+func TestMetadataForPhase2Tools(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		id    string
+		field string
+	}{
+		{id: "linear", field: "workspace"},
+		{id: "obsidian", field: "vault_count"},
+		{id: "rclone", field: "remotes"},
+		{id: "orca", field: "runtime_state"},
+		{id: "magpie", field: "providers_configured"},
+		{id: "herdr", field: "server_status"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			t.Parallel()
+			meta := MetadataForTool(tt.id)
+			if meta.Purpose == "" || meta.ConfiguredWhen == "" {
+				t.Fatalf("%s missing purpose or configured_when: %#v", tt.id, meta)
+			}
+			if meta.CurrentFieldDescriptions[tt.field] == "" {
+				t.Fatalf("%s missing current field description for %q: %#v", tt.id, tt.field, meta.CurrentFieldDescriptions)
+			}
+		})
 	}
 }
 
@@ -197,7 +233,7 @@ func TestEvaluateAddsMetadataToToolSummary(t *testing.T) {
 		ID:          "kubectl",
 		DisplayName: "kubectl",
 		Category:    "k8s",
-		Binary:      "sh",
+		Binary:      "go",
 	}, execx.DefaultRunner{})
 
 	if summary.Metadata.Purpose == "" {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode"
@@ -123,12 +123,19 @@ func writeZshCompletion(cmd *cobra.Command) error {
 }
 
 func detectCompletionShell(shellPath string) (string, error) {
+	return detectCompletionShellForOS(shellPath, runtime.GOOS)
+}
+
+func detectCompletionShellForOS(shellPath, goos string) (string, error) {
 	shellPath = strings.TrimSpace(shellPath)
 	if shellPath == "" {
+		if goos == "windows" {
+			return "powershell", nil
+		}
 		return "", fmt.Errorf("cannot detect shell because SHELL is empty; specify one, for example: all-cli completion zsh")
 	}
 
-	shell := strings.TrimSuffix(strings.ToLower(filepath.Base(shellPath)), ".exe")
+	shell := shellExecutableBase(shellPath)
 	switch shell {
 	case "bash", "zsh", "fish", "powershell":
 		return shell, nil
@@ -146,7 +153,8 @@ func newCompletionCommand() *cobra.Command {
 		Long: `Generate a shell completion script for the specified shell.
 
 When the shell argument is omitted, all-cli detects bash, zsh, fish, or
-PowerShell from the SHELL environment variable.
+PowerShell from the SHELL environment variable (defaulting to powershell on
+Windows when SHELL is unset).
 
 To load completions:
 

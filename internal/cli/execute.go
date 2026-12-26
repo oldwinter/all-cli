@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/oldwinter/all-cli/internal/featureflags"
@@ -42,13 +43,25 @@ func Execute(
 		return root.Execute()
 	}
 
+	// Offline mode must not emit outbound network traffic, so suppress remote
+	// Sentry and PostHog sinks while keeping local file sinks working.
+	offline := isOfflineExecution(args, getenv)
+	sentryDSN := getenv("SENTRY_DSN")
+	postHogKey := getenv("POSTHOG_API_KEY")
+	postHogHost := getenv("POSTHOG_HOST")
+	if offline {
+		sentryDSN = ""
+		postHogKey = ""
+		postHogHost = ""
+	}
+
 	recorder, err := telemetry.New(telemetry.Config{
 		LogPath:            getenv("ALL_CLI_LOG_PATH"),
 		MetricsPath:        getenv("ALL_CLI_METRICS_PATH"),
-		SentryDSN:          getenv("SENTRY_DSN"),
+		SentryDSN:          sentryDSN,
 		SentryEnvironment:  getenv("SENTRY_ENVIRONMENT"),
-		PostHogKey:         getenv("POSTHOG_API_KEY"),
-		PostHogHost:        getenv("POSTHOG_HOST"),
+		PostHogKey:         postHogKey,
+		PostHogHost:        postHogHost,
 		InstallationIDPath: getenv("ALL_CLI_INSTALLATION_ID_PATH"),
 		Release:            VersionString(),
 		TraceParent:        getenv("ALL_CLI_TRACEPARENT"),
@@ -70,6 +83,34 @@ func Execute(
 	commandErr := root.Execute()
 	recorder.Finish(ctx, span, command, commandErr)
 	return commandErr
+}
+
+// isOfflineExecution resolves effective --offline intent from CLI args and
+// ALL_CLI_OFFLINE before root.Execute runs, mirroring rootOptions.offline():
+// an explicit --offline / --offline=<bool> flag overrides ALL_CLI_OFFLINE.
+func isOfflineExecution(args []string, getenv func(string) string) bool {
+	explicit := false
+	offline := false
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--offline" {
+			explicit = true
+			offline = true
+			continue
+		}
+		if raw, ok := strings.CutPrefix(arg, "--offline="); ok {
+			if parsed, err := strconv.ParseBool(strings.TrimSpace(raw)); err == nil {
+				explicit = true
+				offline = parsed
+			}
+		}
+	}
+	if explicit {
+		return offline
+	}
+	return parseEnvBool(getenv("ALL_CLI_OFFLINE"))
 }
 
 func printStartupError(stderr io.Writer, err error) {

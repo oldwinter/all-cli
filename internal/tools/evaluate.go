@@ -80,8 +80,18 @@ func (m memoRunner) Run(ctx context.Context, name string, args ...string) execx.
 	return m.scope.run(ctx, m.inner, name, args...)
 }
 
+// EvalOptions controls how EvaluateWithOptions inspects a tool.
+type EvalOptions struct {
+	Offline bool
+}
+
 // Evaluate checks whether a tool is installed and configured, returning a ToolSummary.
 func Evaluate(ctx context.Context, def ToolDefinition, runner execx.Runner) model.ToolSummary {
+	return EvaluateWithOptions(ctx, def, runner, EvalOptions{})
+}
+
+// EvaluateWithOptions checks whether a tool is installed and configured using opts.
+func EvaluateWithOptions(ctx context.Context, def ToolDefinition, runner execx.Runner, opts EvalOptions) model.ToolSummary {
 	runner = memoRunner{scope: newEvalScope(), inner: runner}
 
 	installPath, err := execx.LookPath(def.Binary)
@@ -104,6 +114,35 @@ func Evaluate(ctx context.Context, def ToolDefinition, runner execx.Runner) mode
 		summary.InstallPath = installPath
 	}
 
+	offlineSkip := opts.Offline && def.NeedsNetwork
+	evaluateConfig(&summary, ctx, def, runner, installed, offlineSkip)
+	evaluateCurrent(&summary, ctx, def, runner, installed, offlineSkip)
+	evaluateCredentialStorage(&summary, ctx, def, runner, installed, opts.Offline, offlineSkip)
+
+	summary.Warnings = dedupeStrings(summary.Warnings)
+	summary.Errors = dedupeStrings(summary.Errors)
+
+	return summary
+}
+
+func evaluateConfig(summary *model.ToolSummary, ctx context.Context, def ToolDefinition, runner execx.Runner, installed, offlineSkip bool) {
+	if offlineSkip {
+		if !installed {
+			return
+		}
+		if def.OfflineConfigCheck != nil {
+			state, warnings, errs := def.OfflineConfigCheck(ctx, installed)
+			summary.ConfiguredState = state
+			summary.Configured = state == model.ConfiguredYes || state == model.ConfiguredNA
+			summary.Warnings = append(summary.Warnings, warnings...)
+			summary.Errors = append(summary.Errors, errs...)
+			return
+		}
+		summary.ConfiguredState = model.ConfiguredUnknown
+		summary.Configured = false
+		summary.Warnings = append(summary.Warnings, OfflineSkippedWarning)
+		return
+	}
 	if def.ConfigCheck != nil {
 		state, warnings, errs := def.ConfigCheck(ctx, runner, installed)
 		summary.ConfiguredState = state
@@ -111,7 +150,25 @@ func Evaluate(ctx context.Context, def ToolDefinition, runner execx.Runner) mode
 		summary.Warnings = append(summary.Warnings, warnings...)
 		summary.Errors = append(summary.Errors, errs...)
 	}
+}
 
+func evaluateCurrent(summary *model.ToolSummary, ctx context.Context, def ToolDefinition, runner execx.Runner, installed, offlineSkip bool) {
+	if offlineSkip {
+		if !installed {
+			return
+		}
+		if def.OfflineCurrent != nil {
+			cur, warnings, errs := def.OfflineCurrent(ctx, installed)
+			if len(cur) > 0 {
+				summary.Current = cur
+			}
+			summary.Warnings = append(summary.Warnings, warnings...)
+			summary.Errors = append(summary.Errors, errs...)
+			return
+		}
+		summary.Warnings = append(summary.Warnings, OfflineSkippedWarning)
+		return
+	}
 	if def.Current != nil {
 		cur, warnings, errs := def.Current(ctx, runner, installed)
 		if len(cur) > 0 {
@@ -120,11 +177,17 @@ func Evaluate(ctx context.Context, def ToolDefinition, runner execx.Runner) mode
 		summary.Warnings = append(summary.Warnings, warnings...)
 		summary.Errors = append(summary.Errors, errs...)
 	}
+}
 
-	summary.Warnings = dedupeStrings(summary.Warnings)
-	summary.Errors = dedupeStrings(summary.Errors)
-
-	return summary
+func evaluateCredentialStorage(summary *model.ToolSummary, ctx context.Context, def ToolDefinition, runner execx.Runner, installed, offline, offlineSkip bool) {
+	if !installed || def.CredentialStorage == nil {
+		return
+	}
+	credRunner := runner
+	if offlineSkip {
+		credRunner = nil
+	}
+	summary.CredentialStorage = def.CredentialStorage(ctx, credRunner, installed, offline)
 }
 
 // dedupeStrings drops blank and repeated diagnostic messages.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/model"
 	"github.com/oldwinter/all-cli/internal/output"
+	"github.com/oldwinter/all-cli/internal/telemetry"
 	"github.com/oldwinter/all-cli/internal/tools"
 	"github.com/spf13/cobra"
 )
@@ -34,6 +36,8 @@ var (
 	}
 )
 
+var errStatusNeedsAttention = errors.New("one or more tools need attention")
+
 func newStatusCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	var toolsFilter string
 	var categoriesFilter string
@@ -46,6 +50,7 @@ func newStatusCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	var missingOnly bool
 	var unconfiguredOnly bool
 	var healthyOnly bool
+	var exitCode bool
 
 	cmd := &cobra.Command{
 		Use:   "status",
@@ -56,7 +61,11 @@ configuration state, capabilities, and optional current context snapshot.
 When not using --json, --ids, --summary-only, --quiet, --healthy-only, or --no-progress, a progress indicator may be shown on stderr while tools are checked.
 Use --ids to print one checked tool ID per line. --json takes precedence over --ids.
 Use --summary-only to print just the one-line summary count without tables or warning details.
-Use --healthy-only to show only installed tools without configuration issues, warnings, or errors.`,
+Use --healthy-only to show only installed tools without configuration issues, warnings, or errors.
+Use --exit-code to return status 1 when any displayed tool needs attention, using the
+same criteria as --quiet. Combine it with --summary-only for a one-line health gate.
+Because the default inventory includes every tracked tool, pair --exit-code with
+--tools or --installed-only when you want to gate only an expected subset.`,
 		Example: `  all-cli status
   all-cli status --tools kubectl,docker --group-by none
   all-cli status --categories ai,cloud
@@ -66,6 +75,8 @@ Use --healthy-only to show only installed tools without configuration issues, wa
   all-cli status --unconfigured-only --ids
   all-cli status --healthy-only --ids
   all-cli status --summary-only
+  all-cli status --summary-only --exit-code
+  all-cli status --tools kubectl,docker --exit-code
   all-cli status --installed-only --quiet`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -88,12 +99,12 @@ Use --healthy-only to show only installed tools without configuration issues, wa
 			}
 
 			var spinner *progressSpinner
-			if !opts.JSON && !ids && !summaryOnly && !opts.NoProgress && !quiet && !healthyOnly && showStatusSpinner() {
+			if shouldShowStatusSpinner(opts, ids, summaryOnly, quiet, healthyOnly) {
 				spinner = newProgressSpinner(cmd.ErrOrStderr(), len(reg))
 				spinner.Start()
 			}
 
-			report := evaluateStatusRegistry(cmd.Context(), reg, runner, opts.timeouts(), spinner)
+			report := evaluateStatusRegistry(cmd.Context(), reg, runner, opts.timeouts(), opts.evalOptions(), spinner)
 
 			if spinner != nil {
 				spinner.Stop()
@@ -115,21 +126,13 @@ Use --healthy-only to show only installed tools without configuration issues, wa
 
 			report.Tools = filterStatusTools(report.Tools, installedOnly, missingOnly, quiet, unconfiguredOnly, healthyOnly)
 
-			if opts.JSON {
-				report.Diagnostics = diagnostics
-				return output.PrintJSON(cmd.OutOrStdout(), report)
+			if err := printStatusReport(cmd, opts, report, diagnostics, ids, summaryOnly, groupByValue, sortByValue); err != nil {
+				return err
 			}
-			if ids {
-				return printStatusIDs(cmd, report.Tools)
+			if exitCode && statusToolsNeedAttention(report.Tools) {
+				cmd.Root().SilenceErrors = true
+				return telemetry.MarkBenignExit(errStatusNeedsAttention)
 			}
-			if summaryOnly {
-				output.PrintStatusSummary(cmd.OutOrStdout(), report)
-				return nil
-			}
-			output.PrintStatusTableWithOptions(cmd.OutOrStdout(), report, output.StatusTableOptions{
-				GroupBy: groupByValue,
-				SortBy:  sortByValue,
-			})
 			return nil
 		},
 	}
@@ -145,6 +148,7 @@ Use --healthy-only to show only installed tools without configuration issues, wa
 	cmd.Flags().BoolVar(&missingOnly, "missing-only", false, "Only show tools that are not installed")
 	cmd.Flags().BoolVar(&unconfiguredOnly, "unconfigured-only", false, "Only show installed tools that are not configured")
 	cmd.Flags().BoolVar(&healthyOnly, "healthy-only", false, "Only show installed tools without configuration issues, warnings, or errors")
+	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "Return status 1 when any displayed tool needs attention")
 	cmd.MarkFlagsMutuallyExclusive("installed-only", "missing-only")
 	cmd.MarkFlagsMutuallyExclusive("unconfigured-only", "missing-only")
 	cmd.MarkFlagsMutuallyExclusive("healthy-only", "missing-only")
@@ -152,6 +156,36 @@ Use --healthy-only to show only installed tools without configuration issues, wa
 	cmd.MarkFlagsMutuallyExclusive("healthy-only", "quiet")
 	cmd.MarkFlagsMutuallyExclusive("ids", "summary-only")
 	return cmd
+}
+
+func shouldShowStatusSpinner(opts *rootOptions, ids, summaryOnly, quiet, healthyOnly bool) bool {
+	return !opts.JSON && !ids && !summaryOnly && !opts.NoProgress && !quiet && !healthyOnly && showStatusSpinner()
+}
+
+func printStatusReport(
+	cmd *cobra.Command,
+	opts *rootOptions,
+	report model.StatusReport,
+	diagnostics []model.DiagnosticItem,
+	ids, summaryOnly bool,
+	groupByValue, sortByValue string,
+) error {
+	switch {
+	case opts.JSON:
+		report.Diagnostics = diagnostics
+		return output.PrintJSON(cmd.OutOrStdout(), report)
+	case ids:
+		return printStatusIDs(cmd, report.Tools)
+	case summaryOnly:
+		output.PrintStatusSummary(cmd.OutOrStdout(), report)
+		return nil
+	default:
+		output.PrintStatusTableWithOptions(cmd.OutOrStdout(), report, output.StatusTableOptions{
+			GroupBy: groupByValue,
+			SortBy:  sortByValue,
+		})
+		return nil
+	}
 }
 
 func printStatusIDs(cmd *cobra.Command, toolsList []model.ToolSummary) error {
@@ -189,8 +223,22 @@ func filterStatusTools(toolsList []model.ToolSummary, installedOnly, missingOnly
 	return filtered
 }
 
+func statusToolsNeedAttention(toolsList []model.ToolSummary) bool {
+	for _, tool := range toolsList {
+		if toolNeedsAttention(tool) {
+			return true
+		}
+	}
+	return false
+}
+
 // toolNeedsAttention mirrors the --quiet filter: anything not installed,
 // unconfigured, or carrying warnings/errors.
+//
+// In --offline mode, a locally configured tool (configured_state=yes) whose
+// only warning is the informational offline-skip notice is not treated as
+// needing attention, so `--offline --healthy-only` and `--offline --exit-code`
+// stay usable while JSON output still retains the warning for transparency.
 func toolNeedsAttention(tool model.ToolSummary) bool {
 	if !tool.Installed {
 		return true
@@ -198,18 +246,31 @@ func toolNeedsAttention(tool model.ToolSummary) bool {
 	if tool.ConfiguredState == model.ConfiguredNo {
 		return true
 	}
-	return len(tool.Warnings) > 0 || len(tool.Errors) > 0
+	if len(tool.Errors) > 0 {
+		return true
+	}
+	if len(tool.Warnings) == 0 {
+		return false
+	}
+	if tool.ConfiguredState == model.ConfiguredYes && model.IsOnlyOfflineSkippedWarning(tool.Warnings) {
+		return false
+	}
+	return true
 }
 
 // buildStatusReportWithTimeoutSettings evaluates the registry with the user's
 // full --timeout intent, so an explicit flag stays authoritative for tools that
 // declare their own default timeout.
 func buildStatusReportWithTimeoutSettings(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, toolsFilter string) (model.StatusReport, error) {
+	return buildStatusReportWithOptions(ctx, runner, timeouts, tools.EvalOptions{}, toolsFilter)
+}
+
+func buildStatusReportWithOptions(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, toolsFilter string) (model.StatusReport, error) {
 	reg, err := registryForToolsFilter(toolsFilter)
 	if err != nil {
 		return model.StatusReport{}, err
 	}
-	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, nil)
+	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, evalOpts, nil)
 	sortToolSummaries(report.Tools, statusSortTool)
 	return report, nil
 }
@@ -240,7 +301,7 @@ func registryForToolsFilter(toolsFilter string) ([]tools.ToolDefinition, error) 
 	return filtered, nil
 }
 
-func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, runner execx.Runner, timeouts timeoutSetting, spinner *progressSpinner) model.StatusReport {
+func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, spinner *progressSpinner) model.StatusReport {
 	report := model.NewStatusReport(len(reg))
 	report.GeneratedAt = time.Now()
 
@@ -249,7 +310,7 @@ func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, run
 		wg.Add(1)
 		go func(i int, def tools.ToolDefinition) {
 			defer wg.Done()
-			report.Tools[i] = evaluateToolSummary(ctx, def, runnerForTool(runner, timeouts, def))
+			report.Tools[i] = evalToolSummary(ctx, def, runnerForTool(runner, timeouts, def), evalOpts)
 			if spinner != nil {
 				spinner.Inc(def.ID)
 			}

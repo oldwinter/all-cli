@@ -520,10 +520,11 @@ func TestRcloneConfiguredInFindsExistingConfig(t *testing.T) {
 }
 
 // TestRcloneConfigCandidatesPreferOSConfigDir is the regression test for the
-// Windows/macOS product bug: the first candidate must live under the OS config
-// directory, not a hardcoded ~/.config path.
+// Windows/macOS product bug: without RCLONE_CONFIG, the first candidate must
+// live under the OS config directory, not a hardcoded ~/.config path. When
+// RCLONE_CONFIG is set, it takes precedence.
 func TestRcloneConfigCandidatesPreferOSConfigDir(t *testing.T) {
-	t.Parallel()
+	t.Setenv("RCLONE_CONFIG", "")
 
 	candidates, err := rcloneConfigCandidates()
 	if err != nil {
@@ -541,12 +542,22 @@ func TestRcloneConfigCandidatesPreferOSConfigDir(t *testing.T) {
 	if candidates[0] != want {
 		t.Fatalf("first candidate = %q, want %q", candidates[0], want)
 	}
+
+	override := filepath.Join(t.TempDir(), "custom-rclone.conf")
+	t.Setenv("RCLONE_CONFIG", override)
+	withEnv, err := rcloneConfigCandidates()
+	if err != nil {
+		t.Fatalf("rcloneConfigCandidates with RCLONE_CONFIG: %v", err)
+	}
+	if len(withEnv) == 0 || withEnv[0] != override {
+		t.Fatalf("with RCLONE_CONFIG first candidate = %#v, want %q", withEnv, override)
+	}
 }
 
 func TestDefaultRegistryAdaptersDispatchThroughRunner(t *testing.T) {
 	runner := registryRunnerStub{}
 
-	for _, id := range []string{"aws", "aliyun", "vercel", "railway", "netlify", "opencli"} {
+	for _, id := range []string{"aws", "aliyun", "vercel", "railway", "netlify", "opencli", "orca", "magpie", "herdr"} {
 		def, ok := FindByID(id)
 		if !ok {
 			t.Fatalf("%s missing from registry", id)

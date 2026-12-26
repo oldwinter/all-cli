@@ -16,6 +16,8 @@ Context management covers tools where `all-cli` can inspect, list, and switch lo
 | `internal/cli/glab.go` | `glab status/current/list/use`. |
 | `internal/cli/argocd.go` | `argocd status/current/list/use`. |
 | `internal/cli/kargo.go` | `kargo status/current/use`. |
+| `internal/cli/profile.go` | `profile list/show/use` multi-tool workflow switching. |
+| `internal/cli/guard.go` | `guard` directory `.all-cli.yaml` context validation. |
 | `docs/context-research.md` | Notes on context semantics and underlying CLI commands. |
 
 ## Key abstractions
@@ -31,7 +33,14 @@ Context management covers tools where `all-cli` can inspect, list, and switch lo
 
 Focused command trees expose read-only commands first, then switching commands where supported. `status` reuses the common inventory evaluator for one tool. `current` calls adapter `Current`. `list` commands call adapter list methods and mark the active entry. `use` commands call an explicit adapter mutation, then re-read current state for confirmation.
 
+`current --exit-code` turns the read-only overview into a health gate: it prints the
+same report and then returns status 1 when any displayed installed tool has no
+readable current context. Blank-only context maps count as unresolved, matching the
+table's `none` and the summary's readable-context count.
+
 The meaning of context is tool-specific: kubeconfig context and namespace for `kubectl`, Docker context for `docker`, active account per host for `gh`, global host for `glab`, active Argo CD context, and default Kargo project.
+
+`all-cli profile` coordinates switches across all six switchable tools in deterministic order (`--dry-run` previews without mutating state). `all-cli guard` evaluates `.all-cli.yaml` / `.all-cli.yml` rules discovered up to the git root, respects `--offline`, and returns benign exit status 1 on violations.
 
 ## Integration points
 

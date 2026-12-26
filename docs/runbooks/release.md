@@ -2,8 +2,20 @@
 
 ## Observe deployment impact
 
-Every push to `main` creates a GitHub production deployment and a checksummed
-release. Use:
+`.github/workflows/release.yml` runs on two triggers:
+
+- **Push to `main`**: creates a prerelease tag shaped like
+  `v0.0.0-<run>.<attempt>.<sha>` and runs GoReleaser with `--skip=homebrew`
+  (backed by `.goreleaser.yaml` `skip_upload: auto`), publishing a GitHub
+  prerelease without modifying `oldwinter/homebrew-tap`.
+- **Push of a stable semver tag (`vX.Y.Z`, for example `v0.1.0`)**: skips
+  auto-tagging, runs GoReleaser directly on the tag, asserts
+  `isPrerelease == false`, publishes the GitHub Release, and updates
+  `Formula/all-cli.rb` in `oldwinter/homebrew-tap`.
+
+Both paths verify `checksums.txt` plus all six platform archives (four
+`darwin`/`linux` `.tar.gz` archives and two `windows` `.zip` archives across
+`amd64`/`arm64`). Use:
 
 - **Actions → release** for build/test/publish status,
 - **Environments → production** for deployment history,
@@ -33,8 +45,8 @@ credentials.
 2. Do not rewrite or delete the existing tag; released checksums are immutable
    evidence.
 3. Revert the faulty change through a protected pull request.
-4. Publish the next release and verify all four platform archives plus
-   `checksums.txt`.
+4. Publish the next release and verify all six platform archives (four
+   Darwin/Linux `.tar.gz` and two Windows `.zip`) plus `checksums.txt`.
 5. Confirm error rate and command success recover on the dashboards.
 6. Add release notes identifying the superseded version.
 

@@ -58,7 +58,10 @@ func (a Adapter) ViewConfig(ctx context.Context) (Config, []string, []string, er
 }
 
 func (a Adapter) SetDefaultProject(ctx context.Context, project string) error {
-	res := a.runner.Run(ctx, "kargo", "config", "set-project", project)
+	if err := execx.ValidateArg("kargo project", project); err != nil {
+		return err
+	}
+	res := a.runner.Run(ctx, "kargo", "config", "set-project", "--", project)
 	if res.Err != nil {
 		errMsg := strings.TrimSpace(res.Stderr)
 		if errMsg == "" {

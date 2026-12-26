@@ -54,6 +54,9 @@ func TestDefaultRegistryIncludesToolsFromToolsMD(t *testing.T) {
 		"vercel":        {category: "cloud", binary: "vercel"},
 		"railway":       {category: "cloud", binary: "railway"},
 		"netlify":       {category: "cloud", binary: "netlify"},
+		"orca":          {category: "ai", binary: "orca"},
+		"magpie":        {category: "ai", binary: "magpie"},
+		"herdr":         {category: "ai", binary: "herdr"},
 		"opencli":       {category: "web", binary: "opencli"},
 	}
 

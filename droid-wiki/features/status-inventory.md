@@ -41,6 +41,17 @@ graph LR
 
 Human output defaults to a category-grouped table. JSON output includes the stable `StatusReport` shape and adds diagnostics for agent callers.
 
+`status --exit-code` turns the displayed rows into a shell or CI gate: it returns
+status 1 when any displayed tool needs attention, using the same criteria as
+`--quiet`. The report is printed before the exit status is returned, so callers can
+inspect the details that triggered the failure.
+
+Global `--offline` (or `ALL_CLI_OFFLINE=1`) skips network/daemon probes and uses
+local config and environment inference only. Installed summaries also include an
+optional `credential_storage` (`keychain`, `file`, `env`, `unknown`) field, and
+`--healthy-only` / `--exit-code` exempt locally configured tools whose only
+warning is the informational offline-skip notice while keeping JSON transparent.
+
 ## Integration points
 
 The feature uses [tool registry and evaluation](../systems/tool-registry-and-evaluation.md), [tool adapters](../systems/tool-adapters.md), and [output rendering](../systems/output-rendering.md).

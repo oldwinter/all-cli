@@ -19,6 +19,7 @@ func newAliyunCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	cmd.AddCommand(newAliyunStatusCommand(opts, runner))
 	cmd.AddCommand(newAliyunCurrentCommand(opts, runner))
 	cmd.AddCommand(newAliyunListCommand(opts, runner))
+	cmd.AddCommand(newAliyunEnvCommand(opts, runner))
 
 	return cmd
 }

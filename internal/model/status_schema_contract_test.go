@@ -121,13 +121,14 @@ func TestStatusReportMarshalsAgainstStatusSchema(t *testing.T) {
 	report := NewStatusReport(1)
 	report.GeneratedAt = time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC)
 	report.Tools[0] = ToolSummary{
-		ID:              "example",
-		DisplayName:     "Example",
-		Category:        "test",
-		Installed:       true,
-		InstallPath:     "/usr/bin/example",
-		ConfiguredState: ConfiguredYes,
-		Configured:      true,
+		ID:                "example",
+		DisplayName:       "Example",
+		Category:          "test",
+		Installed:         true,
+		InstallPath:       "/usr/bin/example",
+		ConfiguredState:   ConfiguredYes,
+		Configured:        true,
+		CredentialStorage: CredentialStorageKeychain,
 		Capabilities: Capability{
 			HasContexts: true,
 			CanSwitch:   false,
@@ -205,12 +206,13 @@ func TestDiagnosticReportMarshalsAgainstDiagnosticSchema(t *testing.T) {
 			Warning: 1,
 		},
 		Tools: []ToolSummary{{
-			ID:              "kubectl",
-			DisplayName:     "kubectl",
-			Category:        "k8s",
-			Installed:       true,
-			ConfiguredState: ConfiguredNo,
-			Capabilities:    Capability{HasContexts: true, CanSwitch: true},
+			ID:                "kubectl",
+			DisplayName:       "kubectl",
+			Category:          "k8s",
+			Installed:         true,
+			ConfiguredState:   ConfiguredNo,
+			CredentialStorage: CredentialStorageFile,
+			Capabilities:      Capability{HasContexts: true, CanSwitch: true},
 		}},
 		Diagnostics: []DiagnosticItem{{
 			ID:            "kubectl.configured_state",
@@ -241,5 +243,93 @@ func TestDiagnosticReportMarshalsAgainstDiagnosticSchema(t *testing.T) {
 
 	if err := sch.Validate(instance); err != nil {
 		t.Fatalf("instance does not validate against %s: %v", diagnosticReportSchemaURL, err)
+	}
+}
+
+func TestStatusSchemaValidatesCredentialStorageEnumAndOmitEmpty(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(moduleRoot(t), "schemas", "status-report-v0.1.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	var schemaDoc any
+	if err := json.Unmarshal(raw, &schemaDoc); err != nil {
+		t.Fatalf("parse schema: %v", err)
+	}
+
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource(statusReportSchemaURL, schemaDoc); err != nil {
+		t.Fatalf("add schema resource: %v", err)
+	}
+	sch, err := c.Compile(statusReportSchemaURL)
+	if err != nil {
+		t.Fatalf("compile schema: %v", err)
+	}
+
+	for _, kind := range []CredentialStorageKind{
+		"",
+		CredentialStorageKeychain,
+		CredentialStorageFile,
+		CredentialStorageEnv,
+		CredentialStorageUnknown,
+	} {
+		report := NewStatusReport(1)
+		report.GeneratedAt = time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC)
+		report.Tools[0] = ToolSummary{
+			ID:                "example",
+			DisplayName:       "Example",
+			Category:          "test",
+			Installed:         true,
+			ConfiguredState:   ConfiguredYes,
+			Configured:        true,
+			CredentialStorage: kind,
+		}
+		payload, err := json.Marshal(report)
+		if err != nil {
+			t.Fatalf("marshal (%q): %v", kind, err)
+		}
+		if kind == "" {
+			var decoded struct {
+				Tools []map[string]any `json:"tools"`
+			}
+			if err := json.Unmarshal(payload, &decoded); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if _, exists := decoded.Tools[0]["credential_storage"]; exists {
+				t.Fatalf("expected empty credential_storage to be omitted from JSON")
+			}
+		}
+		var instance any
+		if err := json.Unmarshal(payload, &instance); err != nil {
+			t.Fatalf("unmarshal instance (%q): %v", kind, err)
+		}
+		if err := sch.Validate(instance); err != nil {
+			t.Fatalf("valid credential_storage %q failed validation: %v", kind, err)
+		}
+	}
+
+	bad := NewStatusReport(1)
+	bad.GeneratedAt = time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC)
+	bad.Tools[0] = ToolSummary{
+		ID:                "example",
+		DisplayName:       "Example",
+		Category:          "test",
+		Installed:         true,
+		ConfiguredState:   ConfiguredYes,
+		Configured:        true,
+		CredentialStorage: CredentialStorageKind("plaintext"),
+	}
+	payload, err := json.Marshal(bad)
+	if err != nil {
+		t.Fatalf("marshal bad: %v", err)
+	}
+	var badInstance any
+	if err := json.Unmarshal(payload, &badInstance); err != nil {
+		t.Fatalf("unmarshal bad: %v", err)
+	}
+	if err := sch.Validate(badInstance); err == nil {
+		t.Fatalf("expected invalid credential_storage enum to fail schema validation")
 	}
 }

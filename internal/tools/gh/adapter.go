@@ -112,6 +112,12 @@ func (a Adapter) UseAccount(ctx context.Context, hostname, user string) error {
 	if strings.TrimSpace(hostname) == "" || strings.TrimSpace(user) == "" {
 		return fmt.Errorf("hostname and user are required")
 	}
+	if err := execx.ValidateArg("gh hostname", hostname); err != nil {
+		return err
+	}
+	if err := execx.ValidateArg("gh user", user); err != nil {
+		return err
+	}
 	res := a.runner.Run(ctx, "gh", "auth", "switch", "--hostname", hostname, "--user", user)
 	if res.Err != nil {
 		return fmt.Errorf("gh auth switch failed (exit=%d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))

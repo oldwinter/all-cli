@@ -393,8 +393,8 @@ func TestDockerUsePlainSuccess(t *testing.T) {
 	opts := &rootOptions{Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"docker context use prod": {},
-			"docker context show":     {Stdout: "prod\n"},
+			"docker context use -- prod": {},
+			"docker context show":        {Stdout: "prod\n"},
 		},
 	}
 
@@ -414,8 +414,8 @@ func TestDockerUseJSONSuccess(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"docker context use prod": {},
-			"docker context show":     {Stdout: "prod\n"},
+			"docker context use -- prod": {},
+			"docker context show":        {Stdout: "prod\n"},
 		},
 	}
 
@@ -436,7 +436,7 @@ func TestDockerUseJSONFailure(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 	runner := cliFakeRunner{
 		results: map[string]execx.CmdResult{
-			"docker context use prod": {
+			"docker context use -- prod": {
 				ExitCode: 1,
 				Err:      assertError("exit status 1"),
 				Stderr:   "context not found",

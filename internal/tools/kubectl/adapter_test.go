@@ -177,12 +177,12 @@ func TestAdapterMutationsSucceed(t *testing.T) {
 	}{
 		{
 			name:    "use context",
-			command: "kubectl config use-context prod",
+			command: "kubectl config use-context -- prod",
 			invoke:  func(a Adapter) error { return a.UseContext(context.Background(), "prod") },
 		},
 		{
 			name:    "set namespace for context",
-			command: "kubectl config set-context prod --namespace payments",
+			command: "kubectl config set-context --namespace payments -- prod",
 			invoke:  func(a Adapter) error { return a.SetNamespaceForContext(context.Background(), "prod", "payments") },
 		},
 		{
@@ -267,7 +267,7 @@ func TestAdapterErrorsIncludeRunnerCause(t *testing.T) {
 	}{
 		{
 			name:    "use context",
-			command: "kubectl config use-context prod",
+			command: "kubectl config use-context -- prod",
 			invoke: func(a Adapter) error {
 				return a.UseContext(context.Background(), "prod")
 			},
@@ -275,7 +275,7 @@ func TestAdapterErrorsIncludeRunnerCause(t *testing.T) {
 		},
 		{
 			name:    "set namespace for context",
-			command: "kubectl config set-context prod --namespace payments",
+			command: "kubectl config set-context --namespace payments -- prod",
 			invoke: func(a Adapter) error {
 				return a.SetNamespaceForContext(context.Background(), "prod", "payments")
 			},
@@ -324,5 +324,30 @@ func TestAdapterErrorsIncludeRunnerCause(t *testing.T) {
 				t.Fatalf("error = %q, want command and runner cause", err)
 			}
 		})
+	}
+}
+
+func TestAdapterMutationsRejectFlagInjection(t *testing.T) {
+	called := 0
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		called++
+		return execx.CmdResult{}
+	})
+	a := New(runner)
+
+	if err := a.UseContext(context.Background(), "--kubeconfig=/tmp/evil"); err == nil {
+		t.Fatal("UseContext accepted leading-dash arg")
+	}
+	if err := a.SetNamespaceForContext(context.Background(), "--kubeconfig=/tmp/evil", "dev"); err == nil {
+		t.Fatal("SetNamespaceForContext accepted leading-dash context")
+	}
+	if err := a.SetNamespaceForContext(context.Background(), "dev", "--all-namespaces"); err == nil {
+		t.Fatal("SetNamespaceForContext accepted leading-dash namespace")
+	}
+	if err := a.SetNamespaceForCurrentContext(context.Background(), "--all-namespaces"); err == nil {
+		t.Fatal("SetNamespaceForCurrentContext accepted leading-dash namespace")
+	}
+	if called != 0 {
+		t.Fatalf("expected 0 runner calls on rejected args, got %d", called)
 	}
 }

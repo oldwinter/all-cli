@@ -22,7 +22,6 @@ var naToolPurposes = map[string]string{
 	"krew":          "Plugin manager for kubectl extensions.",
 	"kubefwd":       "Utility for forwarding multiple Kubernetes services to localhost for local debugging.",
 	"kubeshark":     "Kubernetes network inspection tool for observing in-cluster traffic.",
-	"linear":        "Linear CLI for issue, project, and workflow management.",
 	"claude":        "Claude Code CLI for AI-assisted coding and terminal workflows.",
 	"codex":         "Codex CLI for AI-assisted coding and terminal workflows.",
 	"openclaw":      "AI coding CLI for terminal-based development workflows.",
@@ -57,6 +56,10 @@ var metadataSwitchIDs = []string{
 	"docker",
 	"gh",
 	"glab",
+	"linear",
+	"orca",
+	"magpie",
+	"herdr",
 	"opencli",
 	"rclone",
 	"kargo",
@@ -64,18 +67,21 @@ var metadataSwitchIDs = []string{
 	"mise",
 }
 
-func MetadataForTool(id string) model.ToolMetadata {
-	if purpose, ok := naToolPurposes[id]; ok {
-		return naMetadata(purpose)
-	}
-
-	switch id {
-	case "obsidian":
-		return naMetadata(
-			"Obsidian desktop application for local markdown knowledge bases.",
-			"The detected binary launches a desktop app, not a pure command-line workflow.",
+var toolMetadataBuilders = map[string]func() model.ToolMetadata{
+	"obsidian": func() model.ToolMetadata {
+		return currentMetadata(
+			"Obsidian knowledge base desktop application and CLI for local markdown vaults.",
+			"An obsidian.json configuration file exists with at least one registered vault.",
+			map[string]string{
+				"vault_count": "Number of Obsidian vaults registered in obsidian.json.",
+				"vaults":      "Comma-separated names of registered Obsidian vaults.",
+				"open_vault":  "Name of the currently open Obsidian vault, if any.",
+			},
+			[]string{"inspect_status", "show_current"},
+			"Reads only vault names and counts from obsidian.json; never launches the desktop application or inspects vault contents.",
 		)
-	case "k9s":
+	},
+	"k9s": func() model.ToolMetadata {
 		return currentMetadata(
 			"Terminal dashboard for inspecting Kubernetes resources through the current kubeconfig context.",
 			"Configuration is not evaluated directly; current reports the k9s config file and resolved Kubernetes context when available.",
@@ -87,7 +93,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			[]string{"inspect_status", "show_current"},
 			"Missing namespace is often a normal state because kubeconfig may not pin a default namespace.",
 		)
-	case "aws":
+	},
+	"aws": func() model.ToolMetadata {
 		return currentMetadata(
 			"Amazon Web Services CLI for account, infrastructure, and service operations.",
 			"At least one AWS profile is discoverable through local AWS CLI configuration.",
@@ -98,7 +105,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			},
 			[]string{"inspect_status", "show_current"},
 		)
-	case "aliyun":
+	},
+	"aliyun": func() model.ToolMetadata {
 		return currentMetadata(
 			"Alibaba Cloud CLI for account and infrastructure operations.",
 			"At least one Aliyun profile is available in local CLI configuration.",
@@ -110,7 +118,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			},
 			[]string{"inspect_status", "show_current"},
 		)
-	case "wrangler":
+	},
+	"wrangler": func() model.ToolMetadata {
 		return currentMetadata(
 			"Cloudflare Wrangler CLI for Workers, Pages, and related Cloudflare resources.",
 			"The current user is authenticated with Wrangler.",
@@ -122,7 +131,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			[]string{"inspect_status", "show_current"},
 			"Multiple accounts are not an error, but they mean there is no single globally implied target account.",
 		)
-	case "vercel":
+	},
+	"vercel": func() model.ToolMetadata {
 		return currentMetadata(
 			"Vercel CLI for deployments, projects, teams, and hosted application operations.",
 			"The current Vercel CLI session can resolve the authenticated user.",
@@ -133,7 +143,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			},
 			[]string{"inspect_status", "show_current"},
 		)
-	case "railway":
+	},
+	"railway": func() model.ToolMetadata {
 		return currentMetadata(
 			"Railway CLI for deployment, project, environment, and service operations.",
 			"The Railway CLI can resolve the currently authenticated user.",
@@ -146,7 +157,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			[]string{"inspect_status", "show_current"},
 			"Multiple workspaces are not an error, but they mean there is no single globally implied Railway workspace.",
 		)
-	case "netlify":
+	},
+	"netlify": func() model.ToolMetadata {
 		return currentMetadata(
 			"Netlify CLI for site, deploy, environment, and account operations.",
 			"The Netlify CLI can resolve the currently authenticated user through the Netlify API.",
@@ -157,7 +169,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			},
 			[]string{"inspect_status", "show_current"},
 		)
-	case "kubectl":
+	},
+	"kubectl": func() model.ToolMetadata {
 		return currentMetadata(
 			"Kubernetes CLI used to inspect and operate clusters through kubeconfig contexts.",
 			"At least one kubeconfig context is available and readable.",
@@ -168,7 +181,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			[]string{"inspect_status", "show_current", "list_contexts", "switch_context", "switch_namespace"},
 			"Missing namespace is not always an error because many kubeconfig contexts rely on the cluster default namespace.",
 		)
-	case "docker":
+	},
+	"docker": func() model.ToolMetadata {
 		return currentMetadata(
 			"Docker CLI for containers, images, networks, and Docker contexts.",
 			"At least one Docker context is available and the Docker CLI config is readable.",
@@ -178,7 +192,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			[]string{"inspect_status", "show_current", "list_contexts", "switch_context", "plan_fix", "plan_image_updates", "pull_image_updates"},
 			"`docker update` in all-cli refreshes image tags with `docker pull`; it does not proxy Docker's container resource-limit update command.",
 		)
-	case "gh":
+	},
+	"gh": func() model.ToolMetadata {
 		return currentMetadata(
 			"GitHub CLI for repository, issue, pull request, and workflow operations.",
 			"At least one authenticated GitHub host/account is available to the CLI.",
@@ -188,7 +203,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			},
 			[]string{"inspect_status", "show_current", "list_accounts", "switch_account"},
 		)
-	case "glab":
+	},
+	"glab": func() model.ToolMetadata {
 		return currentMetadata(
 			"GitLab CLI for repository, merge request, issue, and workflow operations.",
 			"At least one usable GitLab instance is authenticated in local glab configuration.",
@@ -200,7 +216,67 @@ func MetadataForTool(id string) model.ToolMetadata {
 			[]string{"inspect_status", "show_current", "list_instances", "switch_host"},
 			"`effective_host` and `global_host` may differ when repository or environment settings override the global default.",
 		)
-	case "opencli":
+	},
+	"linear": func() model.ToolMetadata {
+		return currentMetadata(
+			"Linear CLI for issue, project, and workflow management.",
+			"An authenticated Linear session, LINEAR_API_KEY/LINEAR_TOKEN environment variable, or local Linear credentials file is detected.",
+			map[string]string{
+				"workspace":    "The active or default Linear workspace slug.",
+				"organization": "The Linear organization name, if reported.",
+				"team":         "The default Linear team key or identifier, if configured.",
+				"user":         "The authenticated Linear user name, if reported.",
+				"email":        "The authenticated Linear user email, if reported.",
+				"config_path":  "Path to the detected local Linear configuration file.",
+			},
+			[]string{"inspect_status", "show_current"},
+			"Never triggers interactive login or reads plaintext API keys.",
+		)
+	},
+	"orca": func() model.ToolMetadata {
+		return currentMetadata(
+			"Orca CLI for multi-agent workspaces, worktrees, terminals, and local orchestration runtime.",
+			"The local Orca runtime is reachable or local Orca configuration exists.",
+			map[string]string{
+				"runtime_state": "Readiness state reported by the local Orca runtime.",
+				"reachable":     "Whether the local Orca runtime is reachable.",
+				"app_running":   "Whether the Orca desktop app is currently running.",
+				"target":        "Target runtime kind (local).",
+				"graph_state":   "Readiness state of the Orca graph service.",
+				"config_dir":    "Path to the local Orca configuration directory when inferred locally.",
+			},
+			[]string{"inspect_status", "show_current"},
+		)
+	},
+	"magpie": func() model.ToolMetadata {
+		return currentMetadata(
+			"Magpie CLI and local model-routing gateway for AI coding agents.",
+			"Magpie local configuration files exist in the active data directory.",
+			map[string]string{
+				"config_dir":           "Path to the local Magpie configuration directory.",
+				"providers_configured": "Whether providers.json is present in the Magpie config directory (contents are never read).",
+				"settings_present":     "Whether settings.json is present in the Magpie config directory.",
+				"gateway_addr":         "Configured MAGPIE_ADDR local gateway address, if set.",
+			},
+			[]string{"inspect_status", "show_current"},
+			"Checks only file existence; API keys and provider secrets are never read.",
+		)
+	},
+	"herdr": func() model.ToolMetadata {
+		return currentMetadata(
+			"Herdr terminal workspace manager for AI coding agents.",
+			"A local Herdr configuration file exists or the local Herdr server is running.",
+			map[string]string{
+				"server_status": "Current Herdr server status reported by `herdr status --json`.",
+				"channel":       "Herdr update channel reported by the local client.",
+				"version":       "Installed Herdr client version.",
+				"session":       "Active Herdr persistent session name, if any.",
+				"config_path":   "Path to the local Herdr config.toml file, if present.",
+			},
+			[]string{"inspect_status", "show_current"},
+		)
+	},
+	"opencli": func() model.ToolMetadata {
 		return currentMetadata(
 			"CLI that turns supported websites into command-line interfaces by reusing Chrome browser sessions.",
 			"The OpenCLI browser bridge is installed and `opencli` can detect the Playwright MCP extension token.",
@@ -213,14 +289,21 @@ func MetadataForTool(id string) model.ToolMetadata {
 			[]string{"inspect_status", "show_current"},
 			"`configured_state=yes` does not guarantee that target websites are logged in; it only verifies the local browser bridge prerequisites that OpenCLI reports.",
 		)
-	case "rclone":
+	},
+	"rclone": func() model.ToolMetadata {
 		return currentMetadata(
 			"File sync and transfer CLI for local and remote storage backends.",
 			"A readable rclone config file exists on disk.",
-			nil,
-			[]string{"inspect_status"},
+			map[string]string{
+				"config_path":  "Path to the active rclone configuration file.",
+				"remote_count": "Number of configured remote sections found in the rclone config file.",
+				"remotes":      "Comma-separated names of configured rclone remotes (credential values are never read).",
+			},
+			[]string{"inspect_status", "show_current"},
+			"Parses only INI section headers; tokens, passwords, and secrets are never read.",
 		)
-	case "kargo":
+	},
+	"kargo": func() model.ToolMetadata {
 		return currentMetadata(
 			"Kargo CLI for GitOps delivery and default project selection.",
 			"A non-empty Kargo API address is configured locally.",
@@ -230,7 +313,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			},
 			[]string{"inspect_status", "show_current", "switch_project"},
 		)
-	case "argocd":
+	},
+	"argocd": func() model.ToolMetadata {
 		return currentMetadata(
 			"Argo CD CLI for GitOps application management and server context switching.",
 			"At least one Argo CD context is configured locally.",
@@ -240,7 +324,8 @@ func MetadataForTool(id string) model.ToolMetadata {
 			},
 			[]string{"inspect_status", "show_current", "list_contexts", "switch_context"},
 		)
-	case "mise":
+	},
+	"mise": func() model.ToolMetadata {
 		return currentMetadata(
 			"Runtime manager that resolves active tool versions for the current shell and project.",
 			"Configuration is not evaluated directly; current reports resolved runtime versions when available.",
@@ -249,9 +334,17 @@ func MetadataForTool(id string) model.ToolMetadata {
 			},
 			[]string{"inspect_status", "show_current"},
 		)
-	default:
-		return defaultToolMetadata()
+	},
+}
+
+func MetadataForTool(id string) model.ToolMetadata {
+	if purpose, ok := naToolPurposes[id]; ok {
+		return naMetadata(purpose)
 	}
+	if build, ok := toolMetadataBuilders[id]; ok {
+		return build()
+	}
+	return defaultToolMetadata()
 }
 
 func defaultToolMetadata() model.ToolMetadata {

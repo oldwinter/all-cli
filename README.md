@@ -11,44 +11,74 @@
 
 It also detects “current context” for other common tools in `all-cli status` (read-only), including `aws`, `aliyun`, `wrangler`, `vercel`, `railway`, `netlify`, `argocd`, `kargo`, `mise`, and `k9s`.
 
-The inventory is intentionally broader than the context-switching set. It now also tracks common local CLIs grouped by category, including navigation (`fd`, `rg`, `fzf`, `zoxide`), shell/data helpers (`eza`, `bat`, `yq`), task/runtime tools (`uv`, `just`, `mise`), cloud/deployment CLIs (`aws`, `aliyun`, `wrangler`, `vercel`, `railway`, `netlify`), web automation (`opencli`), Kubernetes helpers (`kubectx`, `kubens`, `kubecolor`, `krew`), AI terminals (`claude`, `codex`, `openclaw`, `opencode`, `gemini`, `grok`, `ccusage`, `litellm-proxy`), and a few workflow tools such as `linear` and `simplex-cli`.
+The inventory is intentionally broader than the context-switching set. It tracks 50 local CLIs grouped by category, including navigation (`fd`, `rg`, `fzf`, `zoxide`), shell/data helpers (`eza`, `bat`, `yq`), task/runtime tools (`uv`, `just`, `mise`), cloud/deployment CLIs (`aws`, `aliyun`, `wrangler`, `vercel`, `railway`, `netlify`), web automation (`opencli`), Kubernetes helpers (`kubectx`, `kubens`, `kubecolor`, `krew`), AI and agent terminals (`claude`, `codex`, `openclaw`, `opencode`, `gemini`, `grok`, `ccusage`, `litellm-proxy`, `orca`, `magpie`, `herdr`), and workflow/notes/transfer tools (`linear`, `obsidian`, `rclone`, `simplex-cli`).
 
-It defaults to human-friendly output and supports `--json` for stable machine-readable output (e.g. a future SwiftUI macOS app).
+It defaults to human-friendly output and supports `--json` for stable machine-readable output (for example agent integrations and companion desktop apps such as LingerX), `--offline` for zero-network local inspection, multi-tool workflow `profile` switching, directory context `guard` rules, and shell-safe `aws env` / `aliyun env` helpers across macOS, Linux, and Windows.
+
+Contributor workflow lives in [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Release history is tracked in [CHANGELOG.md](CHANGELOG.md), and JSON contracts are listed in [schemas/README.md](schemas/README.md).
 
 ## Install
 
-### Homebrew
+Four supported install paths, declared in `.goreleaser.yaml`, `.github/workflows/release.yml`, and `justfile`. After any of them, `all-cli version` should print the installed version.
+
+### Homebrew (macOS & Linux)
+
+GoReleaser publishes `Formula/all-cli.rb` to [`oldwinter/homebrew-tap`](https://github.com/oldwinter/homebrew-tap) on stable semantic-version tags (such as `v0.1.0`). The formula covers macOS and Linux on `amd64` and `arm64`:
 
 ```bash
 brew install oldwinter/tap/all-cli
 all-cli version
 ```
 
-### GitHub Releases (Linux)
+### GitHub Releases (macOS, Linux & Windows)
 
-Prebuilt Linux binaries are published on
-[GitHub Releases](https://github.com/oldwinter/all-cli/releases) as
-`all-cli_<version>_<os>_<arch>.tar.gz` (for example
-`all-cli_0.0.0-33.1.71ef29f_linux_amd64.tar.gz`). A `checksums.txt` file is
-published alongside the archives when present.
+Prebuilt binaries are published on [GitHub Releases](https://github.com/oldwinter/all-cli/releases) alongside `checksums.txt`:
+
+- macOS & Linux (`amd64`, `arm64`): `all-cli_<version>_<os>_<arch>.tar.gz`
+- Windows (`amd64`, `arm64`): `all-cli_<version>_windows_<arch>.zip`
+
+The git tag is `v<version>` (for example `v0.1.0`); archive filenames omit the leading `v`.
+
+#### Linux / macOS
 
 ```bash
-# linux_amd64 example. Replace VERSION with the release version
-# (the git tag is typically vVERSION; archive names omit the leading v).
-VERSION=0.0.0-33.1.71ef29f
-curl -fsSL -O "https://github.com/oldwinter/all-cli/releases/download/v${VERSION}/all-cli_${VERSION}_linux_amd64.tar.gz"
+VERSION=0.1.0
+OS=linux    # linux or darwin
+ARCH=amd64  # amd64 or arm64
+curl -fsSL -O "https://github.com/oldwinter/all-cli/releases/download/v${VERSION}/all-cli_${VERSION}_${OS}_${ARCH}.tar.gz"
 curl -fsSL -O "https://github.com/oldwinter/all-cli/releases/download/v${VERSION}/checksums.txt"
-sha256sum --ignore-missing -c checksums.txt
+sha256sum --ignore-missing -c checksums.txt   # on macOS: shasum -a 256 -c checksums.txt --ignore-missing
 mkdir -p "$HOME/.local/bin"
-tar -xzf "all-cli_${VERSION}_linux_amd64.tar.gz" all-cli
+tar -xzf "all-cli_${VERSION}_${OS}_${ARCH}.tar.gz" all-cli
 install -m 0755 all-cli "$HOME/.local/bin/all-cli"
 export PATH="$HOME/.local/bin:$PATH"
 all-cli version
 ```
 
-`gh release download --repo oldwinter/all-cli --pattern '*linux_amd64.tar.gz'`
-also works if GitHub CLI is already installed. Put the extracted `all-cli`
-binary on `PATH` before running `all-cli version`.
+#### Windows (PowerShell)
+
+```powershell
+$Version = "0.1.0"
+$Arch = "amd64" # amd64 or arm64
+$Archive = "all-cli_${Version}_windows_${Arch}.zip"
+Invoke-WebRequest -Uri "https://github.com/oldwinter/all-cli/releases/download/v${Version}/${Archive}" -OutFile $Archive
+Invoke-WebRequest -Uri "https://github.com/oldwinter/all-cli/releases/download/v${Version}/checksums.txt" -OutFile checksums.txt
+$Expected = (Select-String -Path checksums.txt -Pattern "\b$([regex]::Escape($Archive))$").Line.Split()[0]
+if ((Get-FileHash $Archive -Algorithm SHA256).Hash.ToLower() -ne $Expected.ToLower()) { throw "Checksum mismatch" }
+Expand-Archive -Path $Archive -DestinationPath "$env:LOCALAPPDATA\all-cli" -Force
+$env:Path = "$env:LOCALAPPDATA\all-cli;$env:Path"
+all-cli version
+```
+
+#### GitHub CLI (`gh`)
+
+```bash
+gh release download v0.1.0 --repo oldwinter/all-cli --pattern '*linux_amd64.tar.gz'
+# For prerelease snapshots built from main (v0.0.0-<run>.<attempt>.<sha>), list and pass the exact tag:
+# gh release list --repo oldwinter/all-cli --limit 5
+```
+
+Put the extracted `all-cli` (or `all-cli.exe`) binary on `PATH` before running `all-cli version`.
 
 ### From source (local)
 
@@ -57,12 +87,14 @@ go build ./cmd/all-cli
 ./all-cli version
 ```
 
+`just build` writes `./all-cli` from `./cmd/all-cli`. `just install` runs
+`go install ./cmd/all-cli` into `$(go env GOBIN)` or `$(go env GOPATH)/bin`.
+
 ### go install
 
 `go install` writes the binary to `$(go env GOBIN)` when `GOBIN` is set,
-otherwise `$(go env GOPATH)/bin`. On a clean Linux install that directory is
-often not already on `PATH`, so `all-cli version` fails with `command not found`
-even though install succeeded. Add it to `PATH` before running the binary:
+otherwise `$(go env GOPATH)/bin`. On a clean install that directory is often
+not already on `PATH`, so add it before running `all-cli`:
 
 ```bash
 go install github.com/oldwinter/all-cli/cmd/all-cli@latest
@@ -77,7 +109,9 @@ export PATH="$bin_dir:$PATH"
 all-cli version
 ```
 
-To persist this, add the `export PATH=...` line to your shell profile.
+To persist this, add the `export PATH=...` line to your shell profile. When
+ldflags are not injected, `all-cli version` still reports the Go module
+version from build info instead of a bare `dev`.
 
 ## Local development
 
@@ -156,14 +190,14 @@ Note about Go toolchain mismatch:
 
 ## Usage
 
-Command map (same grouping as `all-cli --help`):
+Command map (same grouping as `all-cli --help`; `surprise` is registered but hidden):
 
 | Group | Commands |
 | --- | --- |
-| Primary | `status`, `report`, `current`, `catalog`, `describe`, `diagnose`, `doctor`, `fix`, `snapshot`, `diff`, `schema` |
+| Primary | `status`, `report`, `current`, `watch`, `catalog`, `describe`, `diagnose`, `doctor`, `fix`, `snapshot`, `diff`, `profile`, `guard`, `schema` |
 | Cloud platforms | `aws`, `aliyun`, `wrangler` |
 | Tool integrations | `mise`, `k9s`, `kubectl`, `docker`, `gh`, `glab`, `argocd`, `kargo` |
-| Other | `version`, `options`, `completion` |
+| Other | `completion`, `help`, `options`, `version` |
 
 Start with `all-cli catalog` to browse every tracked tool without running
 external commands, then `all-cli describe <tool>` for one tool or
@@ -208,6 +242,8 @@ all-cli status --sort attention
 all-cli status --timeout 10s
 all-cli status --no-progress
 all-cli status --summary-only
+all-cli status --summary-only --exit-code
+all-cli status --tools kubectl,docker --exit-code
 all-cli status --quiet
 ```
 
@@ -221,6 +257,21 @@ prompt-friendly one-liner or a quick health check (for example with `--tools`,
 `--categories`, or `--missing-only`). This mode also suppresses the progress spinner,
 and is mutually exclusive with `--ids`. If you also pass `--json`, the full JSON
 report takes precedence.
+
+Add `--exit-code` when a script or CI job should return status 1 if any displayed
+tool needs attention (not installed, unconfigured, or carrying warnings/errors).
+The report is still printed. The exit code follows the filtered rows, so `--tools`,
+`--installed-only`, `--healthy-only`, or `--quiet` narrow what counts. Pair it with `--summary-only`
+for a one-line health gate:
+
+```bash
+all-cli status --summary-only --exit-code
+all-cli status --tools kubectl,docker --exit-code
+```
+
+Because the default inventory includes every tracked tool, combine `--exit-code`
+with `--tools` or `--installed-only` when you want to gate only the tools you
+expect to have installed.
 
 Use the global `--no-progress` flag to suppress progress indicators in human-readable
 commands. `status --quiet` also suppresses the status spinner while showing only tools
@@ -248,6 +299,108 @@ Use `--healthy-only` to show only installed tools with no configuration issues, 
 or errors. It is useful for a quick clean inventory or a pipe-ready health list, and can
 be combined with `--categories`, `--tools`, `--summary-only`, or `--ids`.
 
+### Offline mode and credential storage
+
+Pass global `--offline` (or set `ALL_CLI_OFFLINE=1|true|yes|on`) to skip network
+and daemon probes and infer configuration/context strictly from local files and
+environment variables:
+
+```bash
+all-cli status --offline
+all-cli status --offline --tools gh,glab,linear,rclone,obsidian,orca,magpie,herdr --json
+all-cli current --offline
+all-cli watch --offline --tools gh,kubectl
+all-cli guard --offline
+ALL_CLI_OFFLINE=1 all-cli status --offline=false   # explicit flag overrides env
+```
+
+- Applies across `status`, `current`, `watch`, `guard`, `report`, `diagnose`,
+  `doctor`, `fix`, `snapshot`, and per-tool commands (`gh`, `glab`, `wrangler`, etc.).
+- When `--offline` skips network verification for a locally configured tool
+  (`configured_state: "yes"`), JSON retains the informational warning
+  `offline mode: skipped network verification` while `--healthy-only` and
+  `--exit-code` do not treat that sole informational notice as a failure.
+- Remote Sentry and PostHog telemetry sinks are also suppressed in offline mode
+  so zero outbound network traffic is emitted.
+- Installed tools also report an optional `credential_storage` kind
+  (`keychain`, `file`, `env`, or `unknown`) without ever reading or printing
+  plaintext secrets.
+- Deep local adapters cover `linear` (workspace/team/auth source), `rclone`
+  (remotes and config path), `obsidian` (registered vaults and active vault),
+  and companion tools `orca` (runtime/worktrees), `magpie` (providers/routes),
+  and `herdr` (server/session config).
+
+### Multi-tool workflow profiles (`profile`)
+
+Declare coordinated context switches across `kubectl`, `docker`, `gh`, `glab`,
+`argocd`, and `kargo` in a single YAML file and apply them in deterministic order:
+
+```bash
+all-cli profile list
+all-cli profile show work
+all-cli profile use work --dry-run
+all-cli profile use work
+all-cli profile use work --config ./profiles.yaml --json
+```
+
+Config path resolution order:
+1. `--config <path>`
+2. `ALL_CLI_PROFILES_PATH`
+3. `$XDG_CONFIG_HOME/all-cli/profiles.yaml`
+4. OS user config dir (`os.UserConfigDir()/all-cli/profiles.yaml`) or `~/.config/all-cli/profiles.yaml`
+
+Example `profiles.yaml`:
+
+```yaml
+version: 1
+profiles:
+  work:
+    description: Staging cluster and work GitHub account
+    kubectl:
+      context: staging-cluster
+      namespace: payments
+    docker:
+      context: colima
+    gh:
+      hostname: github.com
+      user: work-handle
+```
+
+### Directory context guardrails (`guard`)
+
+Validate active CLI contexts against declarative rules in `.all-cli.yaml` (or
+`.all-cli.yml`) to catch wrong clusters, accounts, or production contexts before
+running commands:
+
+```bash
+all-cli guard
+all-cli guard --dir ./services/api
+all-cli guard --config ./.all-cli.yaml --json
+all-cli guard --offline
+```
+
+By default, `guard` searches upward from `--dir` (or the current directory) to
+the enclosing git root, inspects only the tools referenced in the rules file,
+supports slash-aware wildcard patterns (for example `*prod*` matching EKS ARNs
+or Argo CD URLs), and exits with status `1` when any violation is found.
+
+Example `.all-cli.yaml`:
+
+```yaml
+version: 1
+rules:
+  kubectl:
+    require_installed: true
+    forbid:
+      context: "*prod*"
+    require:
+      namespace: dev
+  gh:
+    require_configured: true
+    require:
+      user: my-handle
+```
+
 ### Current contexts at a glance
 
 `all-cli current` shows the active accounts, clusters, projects, and environments
@@ -260,6 +413,8 @@ all-cli current --categories cloud,k8s
 all-cli current --unresolved-only
 all-cli current --ids
 all-cli current --summary-only
+all-cli current --markdown
+all-cli current --summary-only --exit-code
 all-cli current --json
 ```
 
@@ -279,6 +434,26 @@ Use `--summary-only` for a one-line, prompt-friendly count of installed
 context-aware tools and the ones with a readable active context. JSON output
 takes precedence when both flags are supplied.
 
+Use `--markdown` to render the same filtered view as a paste-ready Markdown table
+for incident notes, standups, and pull requests. It keeps the current-context
+count and any warnings or errors. JSON output takes precedence; `--markdown` is
+mutually exclusive with `--ids` and `--summary-only`.
+
+Use `--exit-code` to return status 1 when any displayed installed tool has no
+readable current context. It works with the table, `--ids`, `--summary-only`,
+`--markdown`, and `--unresolved-only`, so it can gate a shell prompt or CI job
+without parsing text:
+
+```bash
+all-cli current --summary-only --exit-code
+all-cli current --unresolved-only --ids --exit-code
+```
+
+JSON output still prints the complete installed-tool report and takes precedence
+over the text modes; the exit code then reflects that full report. A context with
+only blank values counts as unresolved, matching the table's `none` and the
+summary's "with a readable context" count.
+
 Example text output:
 
 ```text
@@ -287,6 +462,25 @@ aws      profile=work region=us-west-2
 docker   context=desktop-linux
 railway  none
 ```
+
+Keep the same view live while you switch tools in another terminal:
+
+```bash
+all-cli watch
+all-cli watch --interval 1s --tools kubectl,docker
+all-cli watch --categories cloud --no-clear
+```
+
+`watch` refreshes every 2 seconds by default and re-reads only installed tools
+that expose context-like state. After the first frame, a `Changed:` line names
+the tools whose context values changed, appeared, or disappeared since the
+previous refresh. Press Ctrl-C to stop.
+
+On an ANSI terminal the screen is cleared between frames; `--no-clear` keeps a
+scrolling history instead. Use `--interval` to change the refresh period (the
+minimum is 100ms), `--tools` or `--categories` to limit external commands, and
+`--frames N` to stop after a fixed number of refreshes. `watch` is a live text
+view; use `all-cli current --json` when machine-readable output is needed.
 
 ### Agent diagnostics
 
@@ -311,7 +505,10 @@ recipe. Preview the commands with `--dry-run` first, and use `--tools` to limit
 which tools are installed. `--installer auto` (the default) picks the first
 supported installer found in PATH; pass `--installer brew|npm|pipx|go` to force
 one. Each install command runs with a 10-minute timeout, and any failed install
-makes `doctor` exit non-zero. With `--json`, the output follows
+makes `doctor` exit non-zero. On Windows, native package managers (`winget`,
+`scoop`, `choco`) are not built into `v0.1.0` yet; `doctor --fix` still runs
+`npm` or `go` recipes when those tools are installed and skips unsupported
+recipes cleanly. With `--json`, the output follows
 [doctor-fix-report-v0.1](schemas/doctor-fix-report-v0.1.json).
 
 ```bash
@@ -353,6 +550,18 @@ Values use compact JSON so spaces, quotes, and newlines remain unambiguous;
 lines. This flag works with `--tools`, standard input, and `--exit-code`.
 `--json` keeps its existing full before/after summaries and ignores `--details`.
 
+Add `--summary-only` to print just the `Snapshot diff: ...` line, without the
+per-tool change list. It is useful for a prompt-friendly one-liner or a CI log
+where the exit code carries the result:
+
+```bash
+all-cli diff before.json after.json --summary-only
+all-cli diff before.json after.json --tools kubectl,docker --summary-only --exit-code
+```
+
+`--summary-only` and `--details` are mutually exclusive. `--json` still emits the
+full report and takes precedence over both text modes.
+
 Add `--exit-code` when a script or CI job should return status 1 if any tool was
 added, removed, or changed. The complete text or JSON report is still printed:
 
@@ -377,7 +586,11 @@ tool needs to validate these reports offline:
 all-cli schema status > status.schema.json
 all-cli schema diagnostic > diagnostic.schema.json
 all-cli schema doctor-fix > doctor-fix.schema.json
+all-cli schema fix-plan > fix-plan.schema.json
+all-cli schema snapshot-diff > snapshot-diff.schema.json
 ```
+
+See [schemas/README.md](schemas/README.md) for which commands emit each document.
 
 Use `-` for either diff input to compare a saved snapshot with a live pipeline
 without creating another file. Standard input snapshots are limited to 1 MiB:
@@ -410,13 +623,14 @@ omitted. An empty value leaves that filter unrestricted. Add `--json` to emit th
 selected status with diagnostics derived only from those facts instead of Markdown.
 Without `--from`, the same filters limit which local tools are checked.
 
-### AI-friendly JSON additions
+### AI-friendly JSON additions and `v0.1` compatibility
 
-Machine-readable shape for `status --json` is also summarized as [JSON Schema](schemas/status-report-v0.1.json) (`schema_version` `v0.1`).
+Machine-readable shape for `status --json` is summarized in [schemas/status-report-v0.1.json](schemas/status-report-v0.1.json) (`schema_version`: `v0.1`). Within the `v0.1` schema line, all future additions remain strictly additive and optional (no breaking field removals, renames, or type changes), so downstream consumers such as LingerX can parse reports safely across releases.
 
-`all-cli status --json` now includes additive English metadata for machine callers:
+`all-cli status --json` includes additive English metadata for machine callers:
 
-- Top-level `legend`: explains shared fields such as `installed`, `configured_state`, `capabilities`, `warnings`, `errors`, and the meaning of metadata fields.
+- Top-level `legend`: explains shared fields such as `installed`, `configured_state`, `credential_storage`, `capabilities`, `warnings`, `errors`, and the meaning of metadata fields.
+- Per-tool `credential_storage`: optional enum (`keychain`, `file`, `env`, `unknown`) indicating where credentials live without reading secrets.
 - Per-tool `metadata`: explains `purpose`, `configured_when`, known keys inside `current`, suggested `agent_actions`, and short interpretation notes.
 - Optional top-level `diagnostics`: structured diagnostic items derived from the tool summaries.
 
@@ -555,12 +769,15 @@ all-cli docker status
 all-cli docker current
 all-cli docker list
 all-cli docker use <context>
+all-cli docker fix --dry-run
+all-cli docker update --dry-run
 ```
 
 ### gh
 
 ```bash
 all-cli gh status
+all-cli gh current
 all-cli gh list --json
 all-cli gh use --hostname github.com --user <login>
 ```
@@ -569,6 +786,7 @@ all-cli gh use --hostname github.com --user <login>
 
 ```bash
 all-cli glab status
+all-cli glab current
 all-cli glab list
 all-cli glab use <host>
 ```
@@ -579,6 +797,11 @@ all-cli glab use <host>
 all-cli aws status
 all-cli aws current
 all-cli aws list
+eval "$(all-cli aws env <profile>)"
+all-cli aws env <profile> --shell fish | source
+all-cli aws env <profile> --shell powershell | Invoke-Expression
+eval "$(all-cli aws env --unset)"
+all-cli aws env <profile> --no-verify --json
 ```
 
 ### aliyun
@@ -587,6 +810,11 @@ all-cli aws list
 all-cli aliyun status
 all-cli aliyun current
 all-cli aliyun list
+eval "$(all-cli aliyun env <profile>)"
+all-cli aliyun env <profile> --shell fish | source
+all-cli aliyun env <profile> --shell powershell | Invoke-Expression
+eval "$(all-cli aliyun env --unset)"
+all-cli aliyun env <profile> --no-verify --json
 ```
 
 ### wrangler

@@ -68,6 +68,15 @@ func TestDoctorFixReportMarshalsAgainstDoctorFixSchema(t *testing.T) {
 			SourceSchemaVersion: SchemaVersionV01,
 			Profile:             "human",
 			Summary:             DiagnosticSummary{Total: 1, Info: 1},
+			Tools: []ToolSummary{{
+				ID:                "gh",
+				DisplayName:       "GitHub CLI",
+				Category:          "code",
+				Installed:         true,
+				ConfiguredState:   ConfiguredYes,
+				Configured:        true,
+				CredentialStorage: CredentialStorageKeychain,
+			}},
 			Diagnostics: []DiagnosticItem{{
 				ID:          "gh.not_installed",
 				Severity:    DiagnosticInfo,
@@ -115,5 +124,38 @@ func TestDoctorFixSchemaRejectsUnknownStatus(t *testing.T) {
 	err := sch.Validate(doctorFixInstance(t, report))
 	if err == nil || !strings.Contains(err.Error(), "status") {
 		t.Fatalf("Validate() error = %v, want status enum violation", err)
+	}
+}
+
+func TestDoctorFixSchemaRejectsUnknownCredentialStorage(t *testing.T) {
+	t.Parallel()
+
+	sch := compileDoctorFixSchema(t)
+	report := DoctorFixReport{
+		SchemaVersion: DoctorFixSchemaVersionV01,
+		Report: DiagnosticReport{
+			SchemaVersion:       DiagnosticSchemaVersionV01,
+			GeneratedAt:         time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC),
+			SourceSchemaVersion: SchemaVersionV01,
+			Tools: []ToolSummary{{
+				ID:                "gh",
+				DisplayName:       "GitHub CLI",
+				Category:          "code",
+				Installed:         true,
+				ConfiguredState:   ConfiguredYes,
+				Configured:        true,
+				CredentialStorage: CredentialStorageKind("plaintext"),
+			}},
+			Diagnostics: []DiagnosticItem{},
+		},
+		Fixes: DoctorFixRun{
+			Installer: "auto",
+			Items:     []DoctorFixItem{},
+		},
+	}
+
+	err := sch.Validate(doctorFixInstance(t, report))
+	if err == nil || !strings.Contains(err.Error(), "credential_storage") {
+		t.Fatalf("Validate() error = %v, want credential_storage enum violation", err)
 	}
 }

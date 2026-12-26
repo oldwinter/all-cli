@@ -92,6 +92,10 @@
           "enum": ["yes", "no", "n/a", "unknown"]
         },
         "configured": { "type": "boolean" },
+        "credential_storage": {
+          "type": "string",
+          "enum": ["keychain", "file", "env", "unknown"]
+        },
         "capabilities": { "$ref": "#/$defs/capability" },
         "current": {
           "type": "object",

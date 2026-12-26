@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 permissions:
   contents: write
@@ -42,12 +44,14 @@ jobs:
         run: go test ./...
 
       - name: Configure git
+        if: github.ref_type == 'branch'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Create tag
         id: tag
+        if: github.ref_type == 'branch'
         run: |
           short_sha="$(git rev-parse --short=7 HEAD)"
           tag="v0.0.0-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}.${short_sha}"
@@ -60,7 +64,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v7.2.3
         with:
           version: v2.14.3
-          args: release --clean
+          args: ${{ github.ref_type == 'tag' && 'release --clean' || 'release --clean --skip=homebrew' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
@@ -69,17 +73,24 @@ jobs:
         id: release-info
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || steps.tag.outputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
         shell: bash
         run: |
-          gh release view "$TAG" --json url,assets > /tmp/release.json
+          gh release view "$TAG" --json url,isPrerelease,assets > /tmp/release.json
           url="$(jq -r '.url' /tmp/release.json)"
+          is_prerelease="$(jq -r '.isPrerelease' /tmp/release.json)"
           mapfile -t assets < <(jq -r '.assets[].name' /tmp/release.json)
           printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          if [[ "$REF_TYPE" == "tag" && "$is_prerelease" != "false" ]]; then
+            printf 'expected stable release (isPrerelease=false) for tag %s, got %s\n' "$TAG" "$is_prerelease" >&2
+            exit 1
+          fi
           printf '%s\n' "${assets[@]}" | grep -qx 'checksums.txt'
-          archive_count="$(printf '%s\n' "${assets[@]}" | grep -Ec '^all-cli_.*_(darwin|linux)_(amd64|arm64)\.tar\.gz$')"
-          if [[ "$archive_count" -ne 4 ]]; then
-            printf 'expected four platform archives, found %s\n' "$archive_count" >&2
+          unix_archive_count="$(printf '%s\n' "${assets[@]}" | grep -Ec '^all-cli_.*_(darwin|linux)_(amd64|arm64)\.tar\.gz$' || true)"
+          windows_archive_count="$(printf '%s\n' "${assets[@]}" | grep -Ec '^all-cli_.*_windows_(amd64|arm64)\.zip$' || true)"
+          if [[ "$unix_archive_count" -ne 4 || "$windows_archive_count" -ne 2 ]]; then
+            printf 'expected 4 Darwin/Linux .tar.gz and 2 Windows .zip archives, found unix=%s windows=%s\n' "$unix_archive_count" "$windows_archive_count" >&2
             printf '%s\n' "${assets[@]}" >&2
             exit 1
           fi
@@ -87,8 +98,9 @@ jobs:
             echo "### Published release"
             echo
             echo "- Tag: \`$TAG\`"
+            echo "- Prerelease: \`$is_prerelease\`"
             echo "- Release: $url"
-            echo "- Verified: checksums plus four Darwin/Linux amd64/arm64 archives"
+            echo "- Verified: checksums plus 4 Darwin/Linux .tar.gz and 2 Windows .zip amd64/arm64 archives"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deployment impact links

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/oldwinter/all-cli/internal/execx"
+	"github.com/oldwinter/all-cli/internal/tools"
 	"github.com/spf13/cobra"
 )
 
@@ -16,9 +17,11 @@ var (
 )
 
 type rootOptions struct {
-	JSON       bool
-	NoProgress bool
-	Timeout    time.Duration
+	JSON            bool
+	NoProgress      bool
+	Offline         bool
+	OfflineExplicit bool
+	Timeout         time.Duration
 	// TimeoutExplicit records whether the user passed --timeout on the command
 	// line. An explicit value must win over a tool definition's own default
 	// timeout; otherwise `status --timeout 100ms` is silently rewritten to 10s
@@ -39,6 +42,22 @@ func (o *rootOptions) timeouts() timeoutSetting {
 		return timeoutSetting{}
 	}
 	return timeoutSetting{Value: o.Timeout, Explicit: o.TimeoutExplicit}
+}
+
+// offline reports whether offline evaluation is active. An explicit --offline
+// flag takes precedence over ALL_CLI_OFFLINE.
+func (o *rootOptions) offline() bool {
+	if o == nil {
+		return false
+	}
+	if o.OfflineExplicit {
+		return o.Offline
+	}
+	return o.Offline || allCliOfflineEnvSet()
+}
+
+func (o *rootOptions) evalOptions() tools.EvalOptions {
+	return tools.EvalOptions{Offline: o.offline()}
 }
 
 func NewRootCommand() *cobra.Command {
@@ -62,6 +81,7 @@ Environment:
   TERM                If "dumb", ANSI output is disabled.
   CI                  If set, the status command skips the stderr progress spinner.
   ALL_CLI_NO_PROGRESS If 1, true, yes, or on, disable the status spinner (any environment).
+  ALL_CLI_OFFLINE     If 1, true, yes, or on, skip network checks unless --offline is set explicitly.
   ALL_CLI_FEATURES    Comma-separated opt-in feature flags; telemetry-v1 enables telemetry.
   ALL_CLI_LOG_PATH    JSON structured event log path when telemetry-v1 is enabled.
   ALL_CLI_METRICS_PATH Prometheus textfile path when telemetry-v1 is enabled.
@@ -100,22 +120,24 @@ Environment:
 
 	cmd.PersistentFlags().BoolVar(&opts.JSON, "json", false, "Output JSON")
 	cmd.PersistentFlags().BoolVar(&opts.NoProgress, "no-progress", false, "Disable progress indicators")
+	cmd.PersistentFlags().BoolVar(&opts.Offline, "offline", false, "Skip network checks and infer status from local config only")
 	cmd.PersistentFlags().DurationVar(&opts.Timeout, "timeout", opts.Timeout, "External command timeout (e.g. 3s)")
 
 	cmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		if opts.Timeout <= 0 {
 			return fmt.Errorf("invalid --timeout: must be positive, got %s", opts.Timeout)
 		}
-		// Record whether --timeout was passed explicitly. Cobra only consults the
-		// flags that were actually set on this command or an ancestor, so ask the
-		// flag directly rather than comparing against the default value.
+		// Record whether --timeout / --offline were passed explicitly so
+		// explicit flags always win over per-tool defaults and env vars.
 		opts.TimeoutExplicit = cmd.Flags().Changed("timeout")
+		opts.OfflineExplicit = cmd.Flags().Changed("offline")
 		return nil
 	}
 
 	cmd.AddCommand(newStatusCommand(opts, runner))
 	cmd.AddCommand(newReportCommand(opts, runner))
 	cmd.AddCommand(newCurrentCommand(opts, runner))
+	cmd.AddCommand(newWatchCommand(opts, runner))
 	cmd.AddCommand(newCatalogCommand(opts))
 	cmd.AddCommand(newDescribeCommand(opts))
 	cmd.AddCommand(newDiagnoseCommand(opts, runner))
@@ -123,6 +145,8 @@ Environment:
 	cmd.AddCommand(newFixCommand(opts, runner))
 	cmd.AddCommand(newSnapshotCommand(opts, runner))
 	cmd.AddCommand(newDiffCommand(opts))
+	cmd.AddCommand(newProfileCommand(opts, runner))
+	cmd.AddCommand(newGuardCommand(opts, runner))
 	cmd.AddCommand(newSchemaCommand())
 	cmd.AddCommand(newVersionCommand(opts))
 	cmd.AddCommand(newOptionsCommand(opts))
@@ -151,7 +175,7 @@ Environment:
 func setSubcommandGroups(root *cobra.Command) {
 	for _, c := range root.Commands() {
 		switch c.Name() {
-		case "status", "report", "current", "catalog", "describe", "diagnose", "doctor", "fix", "snapshot", "diff", "schema":
+		case "status", "report", "current", "watch", "catalog", "describe", "diagnose", "doctor", "fix", "snapshot", "diff", "profile", "guard", "schema":
 			c.GroupID = "primary"
 		case "aws", "aliyun", "wrangler":
 			c.GroupID = "cloud"
