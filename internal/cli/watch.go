@@ -62,7 +62,7 @@ scrolling history instead. JSON is not available for this live view; use
 			if err != nil {
 				return err
 			}
-			clear := !noClear && terminalAnsiEnabled(os.Stdout)
+			clear := !noClear && writerAnsiEnabled(cmd.OutOrStdout())
 			return runContextWatch(cmd.Context(), cmd.OutOrStdout(), interval, clear, frames, loader, time.Now)
 		},
 	}
@@ -146,15 +146,19 @@ func runContextWatch(
 			changed = changedContextToolIDs(previous, current)
 		}
 		if shown > 0 && !clear {
-			fmt.Fprintln(w)
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
 		}
-		output.PrintContextWatchFrame(w, report, output.ContextWatchOptions{
+		if err := output.PrintContextWatchFrame(w, report, output.ContextWatchOptions{
 			At:          now(),
 			Interval:    interval,
 			Clear:       clear,
 			Changed:     changed,
 			ShowChanged: shown > 0,
-		})
+		}); err != nil {
+			return err
+		}
 		previous = current
 		shown++
 
@@ -163,6 +167,11 @@ func runContextWatch(
 		}
 		timer.Reset(interval)
 	}
+}
+
+func writerAnsiEnabled(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && f != nil && terminalAnsiEnabled(f)
 }
 
 func contextValuesByTool(toolsList []model.ToolSummary) map[string]map[string]string {

@@ -13,6 +13,7 @@ import (
 	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/model"
 	"github.com/oldwinter/all-cli/internal/output"
+	"github.com/oldwinter/all-cli/internal/telemetry"
 	"github.com/spf13/cobra"
 )
 
@@ -243,7 +244,7 @@ and --summary-only.`,
 			}
 			if exitCode && len(report.Changes) > 0 {
 				cmd.Root().SilenceErrors = true
-				return errSnapshotDifferences
+				return telemetry.MarkBenignExit(errSnapshotDifferences)
 			}
 			return nil
 		},

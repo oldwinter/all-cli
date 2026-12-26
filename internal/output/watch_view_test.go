@@ -1,6 +1,7 @@
 package output
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +15,14 @@ func TestPrintContextWatchFrameShowsRefreshAndChanges(t *testing.T) {
 		{ID: "docker", Installed: true},
 	}}
 	var out strings.Builder
-	PrintContextWatchFrame(&out, report, ContextWatchOptions{
+	if err := PrintContextWatchFrame(&out, report, ContextWatchOptions{
 		At:          time.Date(2026, time.November, 13, 14, 3, 22, 0, time.Local),
 		Interval:    2 * time.Second,
 		Changed:     []string{"aws", "docker (removed)"},
 		ShowChanged: true,
-	})
+	}); err != nil {
+		t.Fatalf("PrintContextWatchFrame: %v", err)
+	}
 
 	got := out.String()
 	for _, want := range []string{
@@ -41,20 +44,24 @@ func TestPrintContextWatchFrameClearsOnlyWhenRequested(t *testing.T) {
 	}}
 
 	var clearOut strings.Builder
-	PrintContextWatchFrame(&clearOut, report, ContextWatchOptions{
+	if err := PrintContextWatchFrame(&clearOut, report, ContextWatchOptions{
 		At:       time.Date(2026, time.November, 13, 14, 3, 22, 0, time.Local),
 		Interval: time.Second,
 		Clear:    true,
-	})
+	}); err != nil {
+		t.Fatalf("PrintContextWatchFrame(clear): %v", err)
+	}
 	if !strings.HasPrefix(clearOut.String(), "\033[2J\033[H") {
 		t.Fatalf("expected clear-screen prefix, got %q", clearOut.String())
 	}
 
 	var scrollOut strings.Builder
-	PrintContextWatchFrame(&scrollOut, report, ContextWatchOptions{
+	if err := PrintContextWatchFrame(&scrollOut, report, ContextWatchOptions{
 		At:       time.Date(2026, time.November, 13, 14, 3, 22, 0, time.Local),
 		Interval: time.Second,
-	})
+	}); err != nil {
+		t.Fatalf("PrintContextWatchFrame(scroll): %v", err)
+	}
 	if strings.Contains(scrollOut.String(), "\033[") {
 		t.Fatalf("expected no terminal control sequence, got %q", scrollOut.String())
 	}
@@ -65,12 +72,35 @@ func TestPrintContextWatchFrameClearsOnlyWhenRequested(t *testing.T) {
 
 func TestPrintContextWatchFrameShowsNoneWhenNothingChanged(t *testing.T) {
 	var out strings.Builder
-	PrintContextWatchFrame(&out, model.StatusReport{}, ContextWatchOptions{
+	if err := PrintContextWatchFrame(&out, model.StatusReport{}, ContextWatchOptions{
 		At:          time.Date(2026, time.November, 13, 14, 3, 22, 0, time.Local),
 		Interval:    time.Second,
 		ShowChanged: true,
-	})
+	}); err != nil {
+		t.Fatalf("PrintContextWatchFrame: %v", err)
+	}
 	if !strings.Contains(out.String(), "Changed: none\n") {
 		t.Fatalf("expected changed-none line, got:\n%s", out.String())
+	}
+}
+
+type failingWatchWriter struct {
+	err error
+}
+
+func (f failingWatchWriter) Write([]byte) (int, error) {
+	return 0, f.err
+}
+
+func TestPrintContextWatchFrameReturnsWriteError(t *testing.T) {
+	wantErr := errors.New("broken pipe")
+	err := PrintContextWatchFrame(failingWatchWriter{err: wantErr}, model.StatusReport{}, ContextWatchOptions{
+		At:          time.Date(2026, time.November, 13, 14, 3, 22, 0, time.Local),
+		Interval:    time.Second,
+		Clear:       true,
+		ShowChanged: true,
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("PrintContextWatchFrame error = %v, want %v", err, wantErr)
 	}
 }

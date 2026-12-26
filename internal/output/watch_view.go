@@ -1,6 +1,7 @@
 package output
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strings"
@@ -17,17 +18,20 @@ type ContextWatchOptions struct {
 	ShowChanged bool
 }
 
-func PrintContextWatchFrame(w io.Writer, report model.StatusReport, opts ContextWatchOptions) {
+func PrintContextWatchFrame(w io.Writer, report model.StatusReport, opts ContextWatchOptions) error {
+	var buf bytes.Buffer
 	if opts.Clear {
-		fmt.Fprint(w, "\033[2J\033[H")
+		buf.WriteString("\033[2J\033[H")
 	}
-	fmt.Fprintf(w, "all-cli watch  refresh=%s  at=%s\n\n", opts.Interval, opts.At.Format("15:04:05"))
-	PrintCurrentTable(w, report)
-	fmt.Fprintln(w)
-	PrintCurrentSummary(w, report)
+	fmt.Fprintf(&buf, "all-cli watch  refresh=%s  at=%s\n\n", opts.Interval, opts.At.Format("15:04:05"))
+	PrintCurrentTable(&buf, report)
+	buf.WriteByte('\n')
+	PrintCurrentSummary(&buf, report)
 	if opts.ShowChanged {
-		fmt.Fprintf(w, "Changed: %s\n", formatWatchChanges(opts.Changed))
+		fmt.Fprintf(&buf, "Changed: %s\n", formatWatchChanges(opts.Changed))
 	}
+	_, err := io.WriteString(w, buf.String())
+	return err
 }
 
 func formatWatchChanges(changes []string) string {

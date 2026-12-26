@@ -3,9 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,7 +211,7 @@ func TestDiffCommandExitCodeFailsSilentlyWhenSnapshotsDiffer(t *testing.T) {
 		&stderr,
 		func(string) string { return "" },
 	)
-	if err != errSnapshotDifferences {
+	if !errors.Is(err, errSnapshotDifferences) {
 		t.Fatalf("diff --exit-code error = %v, want snapshot differences found", err)
 	}
 	if stderr.String() != "" {
@@ -220,6 +224,46 @@ func TestDiffCommandExitCodeFailsSilentlyWhenSnapshotsDiffer(t *testing.T) {
 	}
 	if got.Summary.Added != 1 || len(got.Changes) != 1 {
 		t.Fatalf("unexpected diff report: %#v", got)
+	}
+}
+
+func TestDiffCommandExitCodeDoesNotReportBenignExitToSentry(t *testing.T) {
+	var sentryHits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sentryHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	before := model.NewStatusReport(0)
+	after := model.NewStatusReport(1)
+	after.Tools[0] = model.ToolSummary{ID: "aws", DisplayName: "AWS CLI", Category: "cloud", Installed: true}
+	beforePath := writeStatusReportFixture(t, dir, "before.json", before)
+	afterPath := writeStatusReportFixture(t, dir, "after.json", after)
+
+	dsn := strings.Replace(server.URL, "http://", "http://public@", 1) + "/1"
+	env := map[string]string{
+		"ALL_CLI_FEATURES": "telemetry-v1",
+		"SENTRY_DSN":       dsn,
+	}
+
+	var stdout, stderr strings.Builder
+	err := Execute(
+		context.Background(),
+		[]string{"diff", beforePath, afterPath, "--exit-code"},
+		&stdout,
+		&stderr,
+		func(k string) string { return env[k] },
+	)
+	if !errors.Is(err, errSnapshotDifferences) {
+		t.Fatalf("diff --exit-code error = %v, want snapshot differences found", err)
+	}
+	if stderr.String() != "" {
+		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+	if hits := sentryHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 Sentry requests for benign diff --exit-code, got %d", hits)
 	}
 }
 

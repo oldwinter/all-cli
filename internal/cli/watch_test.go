@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -162,6 +165,157 @@ func TestContextValuesByToolIgnoresBlankValues(t *testing.T) {
 	}
 	if len(values["docker"]) != 0 {
 		t.Fatalf("missing current map should stay empty, got %#v", values["docker"])
+	}
+}
+
+func TestWatchCommandSkipsANSIClearOnNonTTYBuffer(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+
+	stubStatusRegistry(t, []tools.ToolDefinition{
+		{ID: "aws", Category: "cloud", Binary: "aws", Capabilities: model.Capability{HasContexts: true}},
+	})
+	oldEvaluate := evaluateToolSummary
+	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+		return model.ToolSummary{
+			ID:           def.ID,
+			Installed:    true,
+			Capabilities: def.Capabilities,
+			Current:      map[string]string{"profile": "work"},
+		}
+	}
+	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+
+	// Omit --no-clear; writing to a non-TTY buffer must still avoid ANSI clear escapes.
+	stdout, stderr, err := executeTestCommand(
+		t,
+		newWatchCommand(&rootOptions{Timeout: time.Second}, cliFakeRunner{}),
+		"--frames", "2",
+		"--interval", "100ms",
+	)
+	if err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	if stderr != "" {
+		t.Fatalf("expected empty stderr, got %q", stderr)
+	}
+	if strings.Contains(stdout, "\033[") {
+		t.Fatalf("expected no ANSI escape sequence on non-TTY buffer, got %q", stdout)
+	}
+	if got := strings.Count(stdout, "all-cli watch"); got != 2 {
+		t.Fatalf("expected two watch frames, got %d:\n%s", got, stdout)
+	}
+}
+
+func TestWriterAnsiEnabledRejectsNonTTYWriters(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+
+	if writerAnsiEnabled(&bytes.Buffer{}) {
+		t.Fatal("expected buffer writer to disable ANSI clear")
+	}
+	var nilFile *os.File
+	if writerAnsiEnabled(nilFile) {
+		t.Fatal("expected typed nil *os.File to disable ANSI clear")
+	}
+
+	tmp, err := os.CreateTemp(t.TempDir(), "watch-out-*")
+	if err != nil {
+		t.Fatalf("CreateTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = tmp.Close() })
+	if writerAnsiEnabled(tmp) {
+		t.Fatal("expected regular file to disable ANSI clear")
+	}
+}
+
+type failAfterNWrites struct {
+	allow int
+	count int
+	err   error
+}
+
+func (w *failAfterNWrites) Write(p []byte) (int, error) {
+	w.count++
+	if w.count > w.allow {
+		return 0, w.err
+	}
+	return len(p), nil
+}
+
+func TestRunContextWatchStopsOnWriteError(t *testing.T) {
+	wantErr := errors.New("broken pipe")
+	fixedNow := func() time.Time { return time.Date(2026, time.November, 13, 14, 0, 0, 0, time.UTC) }
+
+	t.Run("fails on first frame write", func(t *testing.T) {
+		loads := 0
+		err := runContextWatch(
+			context.Background(),
+			&failAfterNWrites{allow: 0, err: wantErr},
+			time.Millisecond,
+			false,
+			0,
+			func(context.Context) (model.StatusReport, error) {
+				loads++
+				return model.StatusReport{}, nil
+			},
+			fixedNow,
+		)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("error = %v, want %v", err, wantErr)
+		}
+		if loads != 1 {
+			t.Fatalf("loads = %d, want 1", loads)
+		}
+	})
+
+	t.Run("fails on second frame separator write", func(t *testing.T) {
+		loads := 0
+		err := runContextWatch(
+			context.Background(),
+			&failAfterNWrites{allow: 1, err: wantErr},
+			time.Millisecond,
+			false,
+			0,
+			func(context.Context) (model.StatusReport, error) {
+				loads++
+				return model.StatusReport{}, nil
+			},
+			fixedNow,
+		)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("error = %v, want %v", err, wantErr)
+		}
+		if loads != 2 {
+			t.Fatalf("loads = %d, want 2", loads)
+		}
+	})
+}
+
+func TestRunContextWatchExitsCleanlyOnContextCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var out bytes.Buffer
+	loads := 0
+	err := runContextWatch(
+		ctx,
+		&out,
+		time.Hour,
+		false,
+		0,
+		func(context.Context) (model.StatusReport, error) {
+			loads++
+			cancel()
+			return model.StatusReport{}, nil
+		},
+		time.Now,
+	)
+	if err != nil {
+		t.Fatalf("runContextWatch on cancelled context returned %v, want nil", err)
+	}
+	if loads != 1 {
+		t.Fatalf("loads = %d, want 1", loads)
 	}
 }
 
