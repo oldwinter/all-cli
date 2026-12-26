@@ -24,3 +24,15 @@ under `fixes`.
 When evolving the Go structs, update the matching schema and run
 `go test ./internal/model/... ./schemas/...`. The `schemas` test suite compiles
 each bundled file standalone, so a relative cross-file `$ref` will fail there.
+
+## Compatibility contract (`v0.1`)
+
+All `v0.1` schemas are backward-compatible within the `v0.1` line:
+
+- New fields (such as `credential_storage` on `tool_summary`) are additive and
+  optional.
+- Existing required fields, JSON property names, and value types are not
+  removed, renamed, or narrowed in breaking ways.
+- Consumers (such as LingerX, CI gates, and agent wrappers) should ignore
+  unknown additive properties, matching `additionalProperties: true` in the
+  schemas.

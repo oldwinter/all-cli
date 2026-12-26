@@ -7,7 +7,9 @@
 - `internal/cli/`: Cobra wiring only; constructors are `new<Name>Command`.
 - `internal/tools/<tool>/adapter.go`: all tool-specific detection, config, and current-context logic, registered in `internal/tools/registry.go`.
 - `internal/diagnose/`: diagnostics, dry-run fix plans, snapshot diffs.
-- `schemas/`: JSON schemas for `status` and diagnostic reports. When a JSON struct in `internal/model/` changes, update its schema and run `go test ./internal/model/...`.
+- `internal/profile/`: declarative multi-tool workflow profile loading, planning, and switching.
+- `internal/guard/`: directory `.all-cli.yaml` context guardrail discovery, rule evaluation, and output sanitization.
+- `schemas/`: self-contained JSON schemas for machine-readable reports. When a JSON struct in `internal/model/` changes, update its schema and run `go test ./internal/model/... ./schemas/...`.
 - `dist/` is GoReleaser output.
 
 ## Gates
@@ -23,14 +25,16 @@ Every `--json` report has a bundled schema, printable offline with `just run sch
 
 - `status` — `all-cli status --json`, `all-cli snapshot --json`, and per-tool `all-cli <tool> status --json`
 - `diagnostic` — `all-cli diagnose --json`, `all-cli doctor --json`
+- `doctor-fix` — `all-cli doctor --fix --json`
 - `fix-plan` — `all-cli fix --dry-run --json`, `all-cli docker fix --dry-run --json`
 - `snapshot-diff` — `all-cli diff <a> <b> --json`
 
-Each schema is self-contained, so `all-cli schema <name> > file.json` can be validated offline without the sibling files.
+Each schema is self-contained, so `all-cli schema <name> > file.json` can be validated offline without the sibling files. Schema `v0.1` changes must remain additive-only (optional fields only, no breaking renames or removals).
 
 ## Behavior rules
 
 - Fix commands are dry-run first: `fix` never mutates CLI configuration, `doctor --fix` installs only after a reviewed dry-run, `docker update` only pulls images (no stop, recreate, prune, or context switch).
+- Offline mode (`--offline` / `ALL_CLI_OFFLINE`) must never invoke network/daemon checks or emit remote telemetry requests.
 - Shell-outs go through `internal/execx` with configured timeouts.
 - Never print or depend on plaintext tokens.
 - Commit subjects use `<type>: <summary>`; PRs show sample CLI output when output changes.

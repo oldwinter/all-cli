@@ -23,7 +23,7 @@ The terminal experience covers grouped command help, table output, JSON mode, ti
 
 | Abstraction | File | Description |
 | --- | --- | --- |
-| `rootOptions` | `internal/cli/root.go` | Global `--json` and `--timeout` settings. |
+| `rootOptions` | `internal/cli/root.go` | Global `--json`, `--no-progress`, `--offline`, and `--timeout` settings. |
 | `progressSpinner` | `internal/cli/progress.go` | Stderr-only progress indicator. |
 | `StatusTableOptions` | `internal/output/status_table.go` | Grouped or flat table rendering. |
 | `terminalAnsiEnabled` | `internal/cli/terminal.go` | Determines whether ANSI output is appropriate. |
@@ -31,7 +31,7 @@ The terminal experience covers grouped command help, table output, JSON mode, ti
 
 ## How it works
 
-The root command defines `--json` and `--timeout`, groups commands into primary/cloud/tools/other sections, and documents environment behavior. Human `status` output defaults to a category-grouped table. Focused tool commands print compact field lists or context lists. JSON mode switches to structured objects.
+The root command defines `--json`, `--no-progress`, `--offline`, and `--timeout`, groups commands into primary/cloud/tools/other sections, and documents environment behavior (`NO_COLOR`, `TERM`, `CI`, `ALL_CLI_NO_PROGRESS`, `ALL_CLI_OFFLINE`). Human `status` output defaults to a category-grouped table. Focused tool commands print compact field lists or context lists. JSON mode switches to structured objects. `all-cli completion` auto-detects from `SHELL` and falls back to `powershell` on Windows when `SHELL` is unset.
 
 The status spinner runs on stderr only when stderr is a TTY, ANSI output is enabled, `CI` is unset, and `ALL_CLI_NO_PROGRESS` is not set.
 

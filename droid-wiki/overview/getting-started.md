@@ -1,12 +1,25 @@
 # Getting started
 
-The project is a Go 1.26.1 CLI with a `justfile` for local automation. You can build and test it without databases, Docker, or background services.
+The project is a Go CLI (Go toolchain version declared in `go.mod`) with a `justfile` for local automation. You can build and test it without databases, Docker, or background services.
+
+Published install paths (Homebrew, GitHub Releases for macOS/Linux/Windows, source, and `go install`) are documented in [README.md](../../README.md#install) and [CONTRIBUTING.md](../../CONTRIBUTING.md#install). This page is the source-tree path.
+
+## Install (from this repo)
+
+| Path | Command | Notes |
+| --- | --- | --- |
+| Homebrew | `brew install oldwinter/tap/all-cli` | Formula published to `oldwinter/homebrew-tap` on stable `vX.Y.Z` tags. |
+| GitHub Releases | `all-cli_<version>_<os>_<arch>.tar.gz` / `.zip` | Six archives: `darwin`/`linux` `.tar.gz` and `windows` `.zip` (`amd64`/`arm64`), plus `checksums.txt`. |
+| Source | `go build ./cmd/all-cli` or `just build` | Writes `./all-cli`. |
+| `go install` | `go install github.com/oldwinter/all-cli/cmd/all-cli@latest` or `just install` | Put `GOBIN` / `GOPATH/bin` on `PATH`. |
+
+Run `all-cli --help` for the current command tree (Primary, Cloud platforms, Tool integrations, and Other groups; `surprise` is hidden).
 
 ## Prerequisites
 
 | Tool | Why it matters |
 | --- | --- |
-| Go 1.26.1+ | Declared in `go.mod`; the Go toolchain can auto-download it. |
+| Go (per `go.mod`) | Declared in `go.mod`; the Go toolchain can auto-download it. |
 | `just` | Optional but recommended; recipes live in `justfile`. |
 | GoReleaser | Only needed for release checks in `.goreleaser.yaml`. |
 
