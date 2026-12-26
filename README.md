@@ -200,6 +200,7 @@ all-cli status --categories ai,cloud
 all-cli status --categories ai --missing-only
 all-cli status --missing-only --ids
 all-cli status --unconfigured-only --ids
+all-cli status --healthy-only --ids
 all-cli status --group-by none
 all-cli status --sort tool-desc
 all-cli status --sort category-desc
@@ -242,6 +243,10 @@ every status table.
 Use `--unconfigured-only` for the complementary setup checklist: installed tools that
 report no configuration (the ones waiting for a login or init step). It composes with
 `--ids` for scripting and is mutually exclusive with `--missing-only`.
+
+Use `--healthy-only` to show only installed tools with no configuration issues, warnings,
+or errors. It is useful for a quick clean inventory or a pipe-ready health list, and can
+be combined with `--categories`, `--tools`, `--summary-only`, or `--ids`.
 
 ### Current contexts at a glance
 
