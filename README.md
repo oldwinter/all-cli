@@ -200,6 +200,7 @@ all-cli status --categories ai,cloud
 all-cli status --categories ai --missing-only
 all-cli status --missing-only --ids
 all-cli status --unconfigured-only --ids
+all-cli status --healthy-only --ids
 all-cli status --group-by none
 all-cli status --sort tool-desc
 all-cli status --sort category-desc
@@ -243,6 +244,10 @@ Use `--unconfigured-only` for the complementary setup checklist: installed tools
 report no configuration (the ones waiting for a login or init step). It composes with
 `--ids` for scripting and is mutually exclusive with `--missing-only`.
 
+Use `--healthy-only` to show only installed tools with no configuration issues, warnings,
+or errors. It is useful for a quick clean inventory or a pipe-ready health list, and can
+be combined with `--categories`, `--tools`, `--summary-only`, or `--ids`.
+
 ### Current contexts at a glance
 
 `all-cli current` shows the active accounts, clusters, projects, and environments
@@ -252,11 +257,27 @@ reported by every installed context-aware tool in one compact view.
 all-cli current
 all-cli current --tools kubectl,docker
 all-cli current --categories cloud,k8s
+all-cli current --unresolved-only
+all-cli current --ids
+all-cli current --summary-only
 all-cli current --json
 ```
 
 Use `--tools` or `--categories` to check only the contexts you need and avoid invoking
 unrelated CLIs. When combined, both filters must match.
+
+Use `--ids` to print one installed context-aware tool ID per line for a picker or
+shell loop. JSON output takes precedence when both flags are supplied.
+
+Use `--unresolved-only` to focus on installed context-aware tools for which
+`all-cli` could not read any active context. It is useful for quickly spotting a
+missing login or local configuration; it can be combined with `--tools`,
+`--categories`, `--ids`, or `--summary-only`. JSON output remains the complete
+report and takes precedence.
+
+Use `--summary-only` for a one-line, prompt-friendly count of installed
+context-aware tools and the ones with a readable active context. JSON output
+takes precedence when both flags are supplied.
 
 Example text output:
 
@@ -496,6 +517,18 @@ criteria, context capabilities, and agent actions without running the tool:
 ```bash
 all-cli describe kubectl
 all-cli describe kubectl --json
+```
+
+When the tool has dedicated `all-cli` subcommands, `describe` lists them using the
+same command tree the CLI runs, so discovery and the next command stay in sync:
+
+```text
+all-cli commands:
+  all-cli kubectl current                Show current kubectl context and namespace
+  all-cli kubectl list                   List kubeconfig contexts
+  all-cli kubectl namespace <namespace>  Set default namespace for the current kubectl context
+  all-cli kubectl status                 Show kubectl status and current context
+  all-cli kubectl use <context>          Switch current kubectl context (and optionally set namespace for it)
 ```
 
 If a tool ID is misspelled, `describe` and every `--tools` filter suggest a
