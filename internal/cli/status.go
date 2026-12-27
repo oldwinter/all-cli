@@ -50,6 +50,7 @@ func newStatusCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 	var missingOnly bool
 	var unconfiguredOnly bool
 	var healthyOnly bool
+	var markdown bool
 	var exitCode bool
 
 	cmd := &cobra.Command{
@@ -58,10 +59,11 @@ func newStatusCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 		Long: `Evaluates each tracked tool in the built-in registry: installation path,
 configuration state, capabilities, and optional current context snapshot.
 
-When not using --json, --ids, --summary-only, --quiet, --healthy-only, or --no-progress, a progress indicator may be shown on stderr while tools are checked.
+When not using --json, --ids, --summary-only, --quiet, --healthy-only, --markdown, or --no-progress, a progress indicator may be shown on stderr while tools are checked.
 Use --ids to print one checked tool ID per line. --json takes precedence over --ids.
 Use --summary-only to print just the one-line summary count without tables or warning details.
 Use --healthy-only to show only installed tools without configuration issues, warnings, or errors.
+Use --markdown to print the filtered status report as a paste-ready Markdown table.
 Use --exit-code to return status 1 when any displayed tool needs attention, using the
 same criteria as --quiet. Combine it with --summary-only for a one-line health gate.
 Because the default inventory includes every tracked tool, pair --exit-code with
@@ -74,6 +76,7 @@ Because the default inventory includes every tracked tool, pair --exit-code with
   all-cli status --sort attention
   all-cli status --unconfigured-only --ids
   all-cli status --healthy-only --ids
+  all-cli status --markdown --quiet
   all-cli status --summary-only
   all-cli status --summary-only --exit-code
   all-cli status --tools kubectl,docker --exit-code
@@ -99,7 +102,7 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 			}
 
 			var spinner *progressSpinner
-			if shouldShowStatusSpinner(opts, ids, summaryOnly, quiet, healthyOnly) {
+			if shouldShowStatusSpinner(opts, ids, summaryOnly, quiet, healthyOnly, markdown) {
 				spinner = newProgressSpinner(cmd.ErrOrStderr(), len(reg))
 				spinner.Start()
 			}
@@ -126,7 +129,7 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 
 			report.Tools = filterStatusTools(report.Tools, installedOnly, missingOnly, quiet, unconfiguredOnly, healthyOnly)
 
-			if err := printStatusReport(cmd, opts, report, diagnostics, ids, summaryOnly, groupByValue, sortByValue); err != nil {
+			if err := printStatusReport(cmd, opts, report, diagnostics, ids, summaryOnly, markdown, groupByValue, sortByValue); err != nil {
 				return err
 			}
 			if exitCode && statusToolsNeedAttention(report.Tools) {
@@ -148,6 +151,7 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 	cmd.Flags().BoolVar(&missingOnly, "missing-only", false, "Only show tools that are not installed")
 	cmd.Flags().BoolVar(&unconfiguredOnly, "unconfigured-only", false, "Only show installed tools that are not configured")
 	cmd.Flags().BoolVar(&healthyOnly, "healthy-only", false, "Only show installed tools without configuration issues, warnings, or errors")
+	cmd.Flags().BoolVar(&markdown, "markdown", false, "Print a paste-ready Markdown status report (ignored with --json)")
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "Return status 1 when any displayed tool needs attention")
 	cmd.MarkFlagsMutuallyExclusive("installed-only", "missing-only")
 	cmd.MarkFlagsMutuallyExclusive("unconfigured-only", "missing-only")
@@ -155,11 +159,13 @@ Because the default inventory includes every tracked tool, pair --exit-code with
 	cmd.MarkFlagsMutuallyExclusive("healthy-only", "unconfigured-only")
 	cmd.MarkFlagsMutuallyExclusive("healthy-only", "quiet")
 	cmd.MarkFlagsMutuallyExclusive("ids", "summary-only")
+	cmd.MarkFlagsMutuallyExclusive("markdown", "ids")
+	cmd.MarkFlagsMutuallyExclusive("markdown", "summary-only")
 	return cmd
 }
 
-func shouldShowStatusSpinner(opts *rootOptions, ids, summaryOnly, quiet, healthyOnly bool) bool {
-	return !opts.JSON && !ids && !summaryOnly && !opts.NoProgress && !quiet && !healthyOnly && showStatusSpinner()
+func shouldShowStatusSpinner(opts *rootOptions, ids, summaryOnly, quiet, healthyOnly, markdown bool) bool {
+	return !opts.JSON && !ids && !summaryOnly && !opts.NoProgress && !quiet && !healthyOnly && !markdown && showStatusSpinner()
 }
 
 func printStatusReport(
@@ -167,7 +173,7 @@ func printStatusReport(
 	opts *rootOptions,
 	report model.StatusReport,
 	diagnostics []model.DiagnosticItem,
-	ids, summaryOnly bool,
+	ids, summaryOnly, markdown bool,
 	groupByValue, sortByValue string,
 ) error {
 	switch {
@@ -178,6 +184,9 @@ func printStatusReport(
 		return printStatusIDs(cmd, report.Tools)
 	case summaryOnly:
 		output.PrintStatusSummary(cmd.OutOrStdout(), report)
+		return nil
+	case markdown:
+		output.PrintStatusMarkdown(cmd.OutOrStdout(), report)
 		return nil
 	default:
 		output.PrintStatusTableWithOptions(cmd.OutOrStdout(), report, output.StatusTableOptions{

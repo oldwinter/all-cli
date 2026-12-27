@@ -245,6 +245,7 @@ all-cli status --summary-only
 all-cli status --summary-only --exit-code
 all-cli status --tools kubectl,docker --exit-code
 all-cli status --quiet
+all-cli status --markdown --quiet
 ```
 
 Use `--ids` to print one checked tool ID per line after applying the status filters and
@@ -257,6 +258,12 @@ prompt-friendly one-liner or a quick health check (for example with `--tools`,
 `--categories`, or `--missing-only`). This mode also suppresses the progress spinner,
 and is mutually exclusive with `--ids`. If you also pass `--json`, the full JSON
 report takes precedence.
+
+Use `--markdown` to render the filtered status rows as a paste-ready Markdown table
+with warning and error details. It is useful for incident notes, standups, and pull
+requests, and it keeps the same `--tools`, `--categories`, `--quiet`, and installation
+filters as the normal status view. JSON output takes precedence; `--markdown` is
+mutually exclusive with `--ids` and `--summary-only`.
 
 Add `--exit-code` when a script or CI job should return status 1 if any displayed
 tool needs attention (not installed, unconfigured, or carrying warnings/errors).

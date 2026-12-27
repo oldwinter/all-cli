@@ -125,6 +125,75 @@ func TestStatusCommandPlainToolsFilterAndSpinner(t *testing.T) {
 	}
 }
 
+func TestStatusCommandMarkdownAppliesFiltersAndSuppressesSpinner(t *testing.T) {
+	stubStatusRegistry(t, []tools.ToolDefinition{
+		{ID: "aws", DisplayName: "AWS CLI", Category: "cloud", Binary: "aws"},
+		{ID: "kubectl", DisplayName: "kubectl", Category: "k8s", Binary: "kubectl"},
+	})
+	oldEvaluate := evaluateToolSummary
+	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+		summary := model.ToolSummary{
+			ID:              def.ID,
+			DisplayName:     def.DisplayName,
+			Category:        def.Category,
+			Installed:       true,
+			Configured:      true,
+			ConfiguredState: model.ConfiguredYes,
+		}
+		if def.ID == "kubectl" {
+			summary.Warnings = []string{"credentials expire soon"}
+		}
+		return summary
+	}
+	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+
+	oldShow := showStatusSpinner
+	spinnerChecked := false
+	showStatusSpinner = func() bool {
+		spinnerChecked = true
+		return true
+	}
+	t.Cleanup(func() { showStatusSpinner = oldShow })
+
+	stdout, stderr, err := executeTestCommand(t, newStatusCommand(&rootOptions{Timeout: time.Second}, cliFakeRunner{}), "--markdown", "--quiet")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if stderr != "" || spinnerChecked {
+		t.Fatalf("markdown should suppress spinner: stderr=%q spinnerChecked=%t", stderr, spinnerChecked)
+	}
+	if strings.Contains(stdout, "| aws |") || !strings.Contains(stdout, "| kubectl | k8s | yes | yes |  |") {
+		t.Fatalf("markdown did not preserve quiet filter:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "## Warnings") || !strings.Contains(stdout, "credentials expire soon") {
+		t.Fatalf("markdown omitted warning details:\n%s", stdout)
+	}
+}
+
+func TestStatusCommandMarkdownJSONPrecedence(t *testing.T) {
+	stubStatusRegistry(t, []tools.ToolDefinition{
+		{ID: "aws", DisplayName: "AWS CLI", Category: "cloud", Binary: "aws"},
+	})
+	oldEvaluate := evaluateToolSummary
+	evaluateToolSummary = func(_ context.Context, def tools.ToolDefinition, _ execx.Runner) model.ToolSummary {
+		return model.ToolSummary{ID: def.ID, Category: def.Category, Installed: true, ConfiguredState: model.ConfiguredYes}
+	}
+	t.Cleanup(func() { evaluateToolSummary = oldEvaluate })
+	stubShowStatusSpinner(t, true)
+
+	stdout, stderr, err := executeTestCommand(t, newStatusCommand(&rootOptions{JSON: true, Timeout: time.Second}, cliFakeRunner{}), "--markdown")
+	if err != nil || stderr != "" {
+		t.Fatalf("markdown JSON precedence: stdout=%q stderr=%q err=%v", stdout, stderr, err)
+	}
+	var report model.StatusReport
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("decode JSON report: %v; output=%q", err, stdout)
+	}
+	if len(report.Tools) != 1 || report.Tools[0].ID != "aws" {
+		t.Fatalf("unexpected JSON tools: %#v", report.Tools)
+	}
+}
+
 func TestStatusCommandQuietSkipsSpinner(t *testing.T) {
 	stubStatusRegistry(t, []tools.ToolDefinition{
 		{ID: "aws", DisplayName: "AWS CLI", Category: "cloud", Binary: "aws"},
@@ -474,7 +543,7 @@ func TestStatusHelpIncludesDescription(t *testing.T) {
 	if !strings.Contains(help, "registry") {
 		t.Fatalf("expected status long help to mention registry, got:\n%s", help)
 	}
-	const progress = "When not using --json, --ids, --summary-only, --quiet, --healthy-only, or --no-progress, a progress indicator may be shown on stderr while tools are checked."
+	const progress = "When not using --json, --ids, --summary-only, --quiet, --healthy-only, --markdown, or --no-progress, a progress indicator may be shown on stderr while tools are checked."
 	if strings.Count(help, progress) != 1 {
 		t.Fatalf("expected one progress-indicator sentence, got:\n%s", help)
 	}
