@@ -272,9 +272,12 @@ func toolFileConfigured(id, displayName, category, binary string, fn func() (boo
 }
 
 func kubectlTool() ToolDefinition {
-	return toolFromAdapter("kubectl", "kubectl", "k8s", "kubectl",
-		model.Capability{HasContexts: true, CanSwitch: true},
-		func(r execx.Runner) ToolAdapter { return kubectl.New(r) },
+	return withLocalCredentialStorage(
+		toolFromAdapter("kubectl", "kubectl", "k8s", "kubectl",
+			model.Capability{HasContexts: true, CanSwitch: true},
+			func(r execx.Runner) ToolAdapter { return kubectl.New(r) },
+		),
+		func() model.CredentialStorageKind { return kubectlCredentialStorage(defaultLocalProbeEnv()) },
 	)
 }
 

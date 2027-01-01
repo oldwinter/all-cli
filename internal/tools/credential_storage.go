@@ -10,6 +10,7 @@ import (
 	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/model"
 	"github.com/oldwinter/all-cli/internal/tools/gh"
+	"gopkg.in/yaml.v3"
 )
 
 func ghCredentialStorage(ctx context.Context, runner execx.Runner, offline bool, env localProbeEnv) model.CredentialStorageKind {
@@ -81,9 +82,9 @@ func classifyGHTokenSource(source string) model.CredentialStorageKind {
 }
 
 type dockerConfigMeta struct {
-	CredsStore  string              `json:"credsStore"`
-	CredHelpers map[string]string   `json:"credHelpers"`
-	Auths       map[string]struct{} `json:"auths"`
+	CredsStore  string                 `json:"credsStore"`
+	CredHelpers map[string]string      `json:"credHelpers"`
+	Auths       map[string]presentBool `json:"auths"`
 }
 
 func dockerCredentialStorage(env localProbeEnv) model.CredentialStorageKind {
@@ -115,10 +116,172 @@ func dockerCredentialStorage(env localProbeEnv) model.CredentialStorageKind {
 	if strings.TrimSpace(cfg.CredsStore) != "" || len(cfg.CredHelpers) > 0 {
 		return model.CredentialStorageUnknown
 	}
-	if len(cfg.Auths) > 0 {
+	for _, present := range cfg.Auths {
+		if present {
+			return model.CredentialStorageFile
+		}
+	}
+	return model.CredentialStorageUnknown
+}
+
+// yamlPresentBool records whether a YAML node holds a non-empty, non-null,
+// non-false value while discarding the raw secret content immediately.
+type yamlPresentBool bool
+
+func (p *yamlPresentBool) UnmarshalYAML(node *yaml.Node) error {
+	if node == nil || node.Tag == "!!null" {
+		*p = false
+		return nil
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		val := strings.TrimSpace(node.Value)
+		if val == "" || (node.Tag == "!!bool" && strings.EqualFold(val, "false")) {
+			*p = false
+			return nil
+		}
+		*p = true
+	default:
+		*p = len(node.Content) > 0
+	}
+	return nil
+}
+
+type kubeconfigMeta struct {
+	CurrentContext string            `yaml:"current-context"`
+	Contexts       []kubeContextMeta `yaml:"contexts"`
+	Users          []kubeUserMeta    `yaml:"users"`
+}
+
+type kubeContextMeta struct {
+	Name    string `yaml:"name"`
+	Context struct {
+		User string `yaml:"user"`
+	} `yaml:"context"`
+}
+
+type kubeUserMeta struct {
+	Name string           `yaml:"name"`
+	User kubeUserAuthMeta `yaml:"user"`
+}
+
+type kubeUserAuthMeta struct {
+	Exec                  *kubeExecMeta         `yaml:"exec"`
+	AuthProvider          *kubeAuthProviderMeta `yaml:"auth-provider"`
+	Token                 yamlPresentBool       `yaml:"token"`
+	TokenFile             yamlPresentBool       `yaml:"tokenFile"`
+	ClientCertificate     yamlPresentBool       `yaml:"client-certificate"`
+	ClientCertificateData yamlPresentBool       `yaml:"client-certificate-data"`
+	ClientKey             yamlPresentBool       `yaml:"client-key"`
+	ClientKeyData         yamlPresentBool       `yaml:"client-key-data"`
+	Password              yamlPresentBool       `yaml:"password"`
+}
+
+type kubeExecMeta struct {
+	Command yamlPresentBool `yaml:"command"`
+}
+
+type kubeAuthProviderMeta struct {
+	Config struct {
+		AccessToken  yamlPresentBool `yaml:"access-token"`
+		IDToken      yamlPresentBool `yaml:"id-token"`
+		RefreshToken yamlPresentBool `yaml:"refresh-token"`
+		ClientSecret yamlPresentBool `yaml:"client-secret"`
+	} `yaml:"config"`
+}
+
+func (u kubeUserAuthMeta) hasFileCredential() bool {
+	if u.Token || u.TokenFile ||
+		u.ClientCertificate || u.ClientCertificateData ||
+		u.ClientKey || u.ClientKeyData ||
+		u.Password {
+		return true
+	}
+	if u.AuthProvider == nil {
+		return false
+	}
+	cfg := u.AuthProvider.Config
+	return bool(cfg.AccessToken || cfg.IDToken || cfg.RefreshToken || cfg.ClientSecret)
+}
+
+func kubectlCredentialStorage(env localProbeEnv) model.CredentialStorageKind {
+	currentContext, contexts, users := loadKubeconfigMeta(kubeconfigCandidates(env))
+	if currentContext == "" {
+		return model.CredentialStorageUnknown
+	}
+	userName := contexts[currentContext]
+	if userName == "" {
+		return model.CredentialStorageUnknown
+	}
+	user, ok := users[userName]
+	if !ok {
+		return model.CredentialStorageUnknown
+	}
+	if user.Exec != nil && bool(user.Exec.Command) {
+		return model.CredentialStorageKeychain
+	}
+	if user.hasFileCredential() {
 		return model.CredentialStorageFile
 	}
 	return model.CredentialStorageUnknown
+}
+
+func kubeconfigCandidates(env localProbeEnv) []string {
+	if raw := env.envValue("KUBECONFIG"); raw != "" {
+		parts := filepath.SplitList(raw)
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	if home, err := env.userHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		return []string{filepath.Join(home, ".kube", "config")}
+	}
+	return nil
+}
+
+func loadKubeconfigMeta(paths []string) (string, map[string]string, map[string]kubeUserAuthMeta) {
+	var currentContext string
+	contexts := map[string]string{}
+	users := map[string]kubeUserAuthMeta{}
+	for _, p := range paths {
+		if !fileExists(p) {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var cfg kubeconfigMeta
+		if err := yaml.Unmarshal(data, &cfg); err != nil {
+			continue
+		}
+		if currentContext == "" {
+			currentContext = strings.TrimSpace(cfg.CurrentContext)
+		}
+		for _, ctxEntry := range cfg.Contexts {
+			name := strings.TrimSpace(ctxEntry.Name)
+			if name == "" {
+				continue
+			}
+			if _, exists := contexts[name]; !exists {
+				contexts[name] = strings.TrimSpace(ctxEntry.Context.User)
+			}
+		}
+		for _, userEntry := range cfg.Users {
+			name := strings.TrimSpace(userEntry.Name)
+			if name == "" {
+				continue
+			}
+			if _, exists := users[name]; !exists {
+				users[name] = userEntry.User
+			}
+		}
+	}
+	return currentContext, contexts, users
 }
 
 func isKeychainDockerStore(name string) bool {
