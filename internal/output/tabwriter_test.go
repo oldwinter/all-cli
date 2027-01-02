@@ -176,6 +176,22 @@ func TestTabWriterReportsUnderlyingWriteErrors(t *testing.T) {
 	if err := tw.Flush(); err == nil {
 		t.Fatal("expected flush error from underlying writer")
 	}
+
+	var empty bytes.Buffer
+	emptyTW := NewTabWriter(&empty)
+	if err := emptyTW.Flush(); err != nil || empty.Len() != 0 {
+		t.Fatalf("empty Flush = %v, len=%d", err, empty.Len())
+	}
+
+	var literalFiller bytes.Buffer
+	fillerTW := NewTabWriter(&literalFiller)
+	fmt.Fprintf(fillerTW, "a%sb\t1\n", string(widthFiller))
+	if err := fillerTW.Flush(); err != nil {
+		t.Fatalf("filler Flush = %v", err)
+	}
+	if strings.Contains(literalFiller.String(), string(widthFiller)) {
+		t.Fatalf("literal widthFiller leaked: %q", literalFiller.String())
+	}
 }
 
 func TestFillerStripperHoldsSplitFillerSequence(t *testing.T) {

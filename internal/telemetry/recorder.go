@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -44,8 +43,6 @@ type Recorder struct {
 
 type traceContextKey struct{}
 
-var traceParentPattern = regexp.MustCompile(`(?i)^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$`)
-
 // New builds a Recorder from config.
 //
 // Misconfigured individual sinks never fail the whole Recorder: a bad
@@ -54,8 +51,9 @@ var traceParentPattern = regexp.MustCompile(`(?i)^[0-9a-f]{2}-([0-9a-f]{32})-[0-
 // that telemetry problems never change a command's output or exit status.
 // The only hard failure is a Config that cannot be represented at all.
 func New(config Config) (*Recorder, error) {
+	hasRemoteConfig := strings.TrimSpace(config.SentryDSN) != "" || strings.TrimSpace(config.PostHogKey) != ""
 	client := config.HTTPClient
-	if client == nil {
+	if client == nil && hasRemoteConfig {
 		client = &http.Client{Timeout: 2 * time.Second}
 	}
 	recorder := &Recorder{
@@ -149,20 +147,26 @@ func (r *Recorder) Finish(ctx context.Context, span Span, command string, comman
 		_ = recordPrometheus(r.config.MetricsPath, command, result, duration)
 	}
 
+	sendSentry := r.sentry != nil && commandErr != nil && !isBenignExit(commandErr)
+	sendPosthog := r.posthog != nil
+	if !sendSentry && !sendPosthog {
+		return
+	}
+
 	// Detach remote delivery from the command's context: by the time Finish
 	// runs the command has completed, and a cancelled parent context would
 	// otherwise silently discard every event.
 	remoteCtx := context.WithoutCancel(ctx)
 
 	var wg sync.WaitGroup
-	if r.sentry != nil && commandErr != nil && !isBenignExit(commandErr) {
+	if sendSentry {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			r.sentry.capture(remoteCtx, span, command, commandErr)
 		}()
 	}
-	if r.posthog != nil {
+	if sendPosthog {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -175,9 +179,11 @@ func (r *Recorder) Finish(ctx context.Context, span Span, command string, comman
 		wg.Wait()
 		close(done)
 	}()
+	timer := time.NewTimer(finishBudget)
+	defer timer.Stop()
 	select {
 	case <-done:
-	case <-time.After(finishBudget):
+	case <-timer.C:
 		// Give up waiting. main() exits via os.Exit, so abandoned goroutines
 		// die with the process; the user's command is never blocked further.
 	}
@@ -221,11 +227,36 @@ func (r *Recorder) writeStructuredLog(ctx context.Context, span Span, command, r
 }
 
 func traceIDFromParent(traceParent string) string {
-	match := traceParentPattern.FindStringSubmatch(strings.TrimSpace(traceParent))
-	if len(match) != 2 || match[1] == strings.Repeat("0", 32) {
+	s := strings.TrimSpace(traceParent)
+	// W3C traceparent format: 2hex-32hex-16hex-2hex (55 ASCII bytes).
+	if len(s) != 55 || s[2] != '-' || s[35] != '-' || s[52] != '-' {
 		return ""
 	}
-	return strings.ToLower(match[1])
+	if !isHexSegment(s[0:2]) || !isHexSegment(s[3:35]) || !isHexSegment(s[36:52]) || !isHexSegment(s[53:55]) {
+		return ""
+	}
+	traceID := s[3:35]
+	allZero := true
+	for i := 0; i < len(traceID); i++ {
+		if traceID[i] != '0' {
+			allZero = false
+			break
+		}
+	}
+	if allZero {
+		return ""
+	}
+	return strings.ToLower(traceID)
+}
+
+func isHexSegment(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func randomHex(bytesCount int) string {

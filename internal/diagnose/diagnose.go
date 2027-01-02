@@ -3,7 +3,6 @@ package diagnose
 import (
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -426,7 +425,7 @@ func changedFields(before, after model.ToolSummary) []string {
 	if before.CredentialStorage != after.CredentialStorage {
 		fields = append(fields, "credential_storage")
 	}
-	if !reflect.DeepEqual(before.Capabilities, after.Capabilities) {
+	if before.Capabilities != after.Capabilities {
 		fields = append(fields, "capabilities")
 	}
 	if !maps.Equal(before.Current, after.Current) {

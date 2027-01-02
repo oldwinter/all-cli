@@ -30,7 +30,7 @@ func PrintContextWatchFrame(w io.Writer, report model.StatusReport, opts Context
 	if opts.ShowChanged {
 		fmt.Fprintf(&buf, "Changed: %s\n", formatWatchChanges(opts.Changed))
 	}
-	_, err := io.WriteString(w, buf.String())
+	_, err := w.Write(buf.Bytes())
 	return err
 }
 
