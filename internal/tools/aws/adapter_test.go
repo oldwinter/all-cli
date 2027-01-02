@@ -167,3 +167,27 @@ func TestAdapterListProfiles_Failure(t *testing.T) {
 		t.Fatalf("unexpected errs: %#v", errs)
 	}
 }
+
+func TestAdapterCurrent_RejectsFlagInjectionProfile(t *testing.T) {
+	t.Setenv("AWS_PROFILE", "--malicious-flag")
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_DEFAULT_OUTPUT", "")
+
+	called := 0
+	a := New(execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		called++
+		return execx.CmdResult{}
+	}))
+
+	_, _, errs, err := a.Current(context.Background())
+	if err != nil {
+		t.Fatalf("Current() unexpected top-level err: %v", err)
+	}
+	if called != 0 {
+		t.Fatalf("expected 0 runner calls for flag-like AWS_PROFILE, got %d", called)
+	}
+	if len(errs) == 0 {
+		t.Fatal("expected validation error recorded in errs")
+	}
+}

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/oldwinter/all-cli/internal/execx"
@@ -65,5 +66,65 @@ func TestEvaluate_FileConfiguredToolKeepsConfiguredWhenInstalled(t *testing.T) {
 	}
 	if summary.Current["profile"] != "dev" {
 		t.Fatalf("expected current context to be preserved, got %#v", summary.Current)
+	}
+}
+
+func TestEvaluateWithOptionsOfflinePassesNilRunnerToCredentialStorage(t *testing.T) {
+	t.Parallel()
+
+	var observedRunner execx.Runner
+	called := false
+	def := ToolDefinition{
+		ID:           "offline-cred",
+		DisplayName:  "OfflineCred",
+		Category:     "cloud",
+		Binary:       "go",
+		NeedsNetwork: true,
+		CredentialStorage: func(_ context.Context, r execx.Runner, _ bool, offline bool) model.CredentialStorageKind {
+			called = true
+			observedRunner = r
+			if !offline {
+				t.Errorf("expected offline=true")
+			}
+			return model.CredentialStorageFile
+		},
+	}
+
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		t.Fatal("offline evaluation must never invoke live runner")
+		return execx.CmdResult{}
+	})
+
+	summary := EvaluateWithOptions(context.Background(), def, runner, EvalOptions{Offline: true})
+	if !called {
+		t.Fatal("expected CredentialStorage callback to be invoked")
+	}
+	if observedRunner != nil {
+		t.Fatalf("expected nil runner when offlineSkip=true, got %T", observedRunner)
+	}
+	if summary.CredentialStorage != model.CredentialStorageFile {
+		t.Fatalf("CredentialStorage = %q, want file", summary.CredentialStorage)
+	}
+}
+
+func TestEvalScopeDoesNotCollideDistinctArgBoundaries(t *testing.T) {
+	t.Parallel()
+
+	scope := newEvalScope()
+	calls := 0
+	runner := execx.RunnerFunc(func(_ context.Context, name string, args ...string) execx.CmdResult {
+		calls++
+		return execx.CmdResult{Stdout: name + ":" + strings.Join(args, "|")}
+	})
+
+	r1 := scope.run(context.Background(), runner, "tool", "a", "bc")
+	r2 := scope.run(context.Background(), runner, "tool", "ab", "c")
+	r3 := scope.run(context.Background(), runner, "tool", "a", "bc")
+
+	if r1.Stdout != "tool:a|bc" || r2.Stdout != "tool:ab|c" || r3.Stdout != "tool:a|bc" {
+		t.Fatalf("unexpected memo results: r1=%q r2=%q r3=%q", r1.Stdout, r2.Stdout, r3.Stdout)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2 distinct invocations", calls)
 	}
 }

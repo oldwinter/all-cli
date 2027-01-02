@@ -362,6 +362,20 @@ func TestUseAccountRejectsFlagInjection(t *testing.T) {
 	}
 }
 
+func TestUseAccountPreservesRunnerCauseOnEmptyStderr(t *testing.T) {
+	t.Parallel()
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		return execx.CmdResult{ExitCode: 1, Err: context.DeadlineExceeded}
+	})
+	err := New(runner).UseAccount(context.Background(), "github.com", "alice")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+		t.Fatalf("expected error to preserve cause, got %q", err.Error())
+	}
+}
+
 func containsUnknownJSON(groups ...[]string) bool {
 	for _, group := range groups {
 		for _, item := range group {

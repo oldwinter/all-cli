@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -374,6 +375,47 @@ func TestGLabUseJSONFailure(t *testing.T) {
 		t.Fatalf("decode json: %v", err)
 	}
 	if got.OK || !strings.Contains(got.Error, "write failed") {
+		t.Fatalf("unexpected use result: %#v", got)
+	}
+}
+
+func TestGLabUseOfflineJSONDoesNotInvokeAuthStatus(t *testing.T) {
+	t.Setenv("GLAB_CONFIG_DIR", t.TempDir())
+	t.Setenv("GITLAB_TOKEN", "")
+	t.Setenv("GITLAB_ACCESS_TOKEN", "")
+	t.Setenv("GITLAB_HOST", "")
+
+	opts := &rootOptions{JSON: true, Offline: true, OfflineExplicit: true, Timeout: time.Second}
+	var calls []string
+	runner := execx.RunnerFunc(func(_ context.Context, name string, args ...string) execx.CmdResult {
+		cmdLine := name + " " + strings.Join(args, " ")
+		calls = append(calls, cmdLine)
+		switch cmdLine {
+		case "glab config set -- host gitlab.example.com":
+			return execx.CmdResult{}
+		case "glab config get host":
+			return execx.CmdResult{Stdout: "gitlab.example.com\n"}
+		default:
+			t.Fatalf("unexpected online command under --offline: %s", cmdLine)
+			return execx.CmdResult{}
+		}
+	})
+
+	stdout, stderr, err := executeTestCommand(t, newGLabCommand(opts, runner), "use", "gitlab.example.com")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if stderr != "" {
+		t.Fatalf("expected empty stderr, got %q", stderr)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("expected only local config set+get calls, got %#v", calls)
+	}
+	var got model.UseResult
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("decode json: %v", err)
+	}
+	if !got.OK || got.ToolID != "glab" {
 		t.Fatalf("unexpected use result: %#v", got)
 	}
 }

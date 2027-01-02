@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -313,5 +314,44 @@ func TestGHStatusFallsBackToTextOnOldCLI(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "github.com") || !strings.Contains(stdout, "oldwinter") {
 		t.Fatalf("unexpected list stdout:\n%s\nstderr=%q", stdout, stderr)
+	}
+}
+
+func TestGHUseOfflineJSONDoesNotInvokeAuthStatus(t *testing.T) {
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "")
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "")
+	t.Setenv("GH_HOST", "")
+
+	opts := &rootOptions{JSON: true, Offline: true, OfflineExplicit: true, Timeout: time.Second}
+	var calls []string
+	runner := execx.RunnerFunc(func(_ context.Context, name string, args ...string) execx.CmdResult {
+		cmdLine := name + " " + strings.Join(args, " ")
+		calls = append(calls, cmdLine)
+		if cmdLine == "gh auth switch --hostname github.com --user oldwinter" {
+			return execx.CmdResult{}
+		}
+		t.Fatalf("unexpected online command under --offline: %s", cmdLine)
+		return execx.CmdResult{}
+	})
+
+	stdout, stderr, err := executeTestCommand(t, newGHCommand(opts, runner), "use", "--hostname", "github.com", "--user", "oldwinter")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if stderr != "" {
+		t.Fatalf("expected empty stderr, got %q", stderr)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("expected exactly 1 runner call (auth switch only), got %#v", calls)
+	}
+	var got model.UseResult
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("decode json: %v", err)
+	}
+	if !got.OK || got.ToolID != "gh" {
+		t.Fatalf("unexpected use result: %#v", got)
 	}
 }

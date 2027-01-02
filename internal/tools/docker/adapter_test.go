@@ -559,3 +559,23 @@ func TestUseContextRejectsFlagInjection(t *testing.T) {
 		t.Fatalf("expected 0 runner calls on rejected args, got %d", called)
 	}
 }
+
+func TestPullImageRejectsFlagInjection(t *testing.T) {
+	called := 0
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		called++
+		return execx.CmdResult{}
+	})
+	a := New(runner)
+	for _, bad := range []string{"--all-tags", "-q", " --platform=linux/amd64", "nginx\x1b[31m", "nginx\x7f", ""} {
+		if err := a.PullImage(context.Background(), bad); err == nil {
+			t.Errorf("PullImage(%q) = nil, want error", bad)
+		}
+		if _, _, ok := normalizeImageRef(bad); ok {
+			t.Errorf("normalizeImageRef(%q) = ok, want false", bad)
+		}
+	}
+	if called != 0 {
+		t.Fatalf("expected 0 runner calls on rejected image refs, got %d", called)
+	}
+}

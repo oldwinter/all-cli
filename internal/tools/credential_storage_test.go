@@ -453,6 +453,36 @@ contexts:
 			t.Fatalf("merged KUBECONFIG got %q, want keychain", got)
 		}
 	})
+
+	t.Run("KUBECONFIG first file wins on colliding context name", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		firstFile := filepath.Join(dir, "first.yaml")
+		secondFile := filepath.Join(dir, "second.yaml")
+		writeTestFile(t, firstFile, `current-context: shared
+contexts:
+  - name: shared
+    context: { user: exec-user }
+users:
+  - name: exec-user
+    user:
+      exec:
+        command: aws-iam-authenticator
+`)
+		writeTestFile(t, secondFile, `contexts:
+  - name: shared
+    context: { user: file-user }
+users:
+  - name: file-user
+    user:
+      token: PLAINTEXT_FALLBACK
+`)
+		kubeconfig := firstFile + string(filepath.ListSeparator) + secondFile
+		env := testProbeEnv(t, map[string]string{"KUBECONFIG": kubeconfig}, dir, dir)
+		if got := kubectlCredentialStorage(env); got != model.CredentialStorageKeychain {
+			t.Fatalf("colliding KUBECONFIG got %q, want keychain from first file", got)
+		}
+	})
 }
 
 func TestKubectlRegistryCredentialStorageOffline(t *testing.T) {

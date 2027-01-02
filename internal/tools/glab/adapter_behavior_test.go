@@ -331,6 +331,21 @@ func TestUseHostRejectsFlagInjectionWithoutCallingRunner(t *testing.T) {
 	}
 }
 
+func TestUseHostPreservesRunnerCauseOnEmptyStderr(t *testing.T) {
+	t.Parallel()
+
+	runner := execx.RunnerFunc(func(_ context.Context, _ string, _ ...string) execx.CmdResult {
+		return execx.CmdResult{ExitCode: 1, Err: context.DeadlineExceeded}
+	})
+	_, err := New(runner).UseHost(context.Background(), "gitlab.example.com")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+		t.Fatalf("expected error to preserve cause, got %q", err.Error())
+	}
+}
+
 func TestParseAuthStatusAllEdgeCases(t *testing.T) {
 	t.Parallel()
 

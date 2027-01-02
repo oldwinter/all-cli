@@ -629,3 +629,23 @@ func TestRailwayAndNetlifyRejectFalseAndEmptyAuth(t *testing.T) {
 		t.Fatalf("netlify blank auth token state = %q, want unknown", s)
 	}
 }
+
+func TestInspectNetlifyLocalDeterministicUserFallback(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "netlify", "config.json"), `{
+  "users": {
+    "u-zebra": {"name": "Zebra", "email": "z@example.com", "auth": {"token": "tok-z"}},
+    "u-alpha": {"name": "Alpha", "email": "a@example.com", "auth": {"token": "tok-a"}},
+    "u-mid":   {"name": "Mid",   "email": "m@example.com", "auth": {"token": "tok-m"}}
+  }
+}`)
+	env := testProbeEnv(t, nil, dir, dir)
+	for range 20 {
+		info := inspectNetlifyLocal(env)
+		if !info.HasFileToken || info.UserID != "u-alpha" || info.Email != "a@example.com" {
+			t.Fatalf("inspectNetlifyLocal() = %#v, want deterministic lowest sorted uid u-alpha", info)
+		}
+	}
+}
