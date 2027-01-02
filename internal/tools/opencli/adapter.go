@@ -64,7 +64,7 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 func (a Adapter) Doctor(ctx context.Context) (Diagnosis, []string, []string, error) {
 	res := a.runner.Run(ctx, "opencli", "doctor")
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(stdoutOrStderr(res))
+		errMsg := strings.TrimSpace(execx.StdoutOrStderr(res))
 		if errMsg == "" {
 			errMsg = res.Err.Error()
 		}
@@ -112,11 +112,4 @@ func parseDoctorOutput(stdout string) Diagnosis {
 	}
 	sort.Strings(diag.Targets)
 	return diag
-}
-
-func stdoutOrStderr(res execx.CmdResult) string {
-	if strings.TrimSpace(res.Stdout) != "" {
-		return res.Stdout
-	}
-	return res.Stderr
 }

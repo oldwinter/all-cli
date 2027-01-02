@@ -3,7 +3,6 @@ package magpie
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,7 +171,7 @@ func (a Adapter) CredentialStorage() model.CredentialStorageKind {
 // and checks only file existence via os.Stat — never reading any API key or secret file.
 func (a Adapter) Inspect(ctx context.Context) (Info, []string, []string, error) {
 	res := a.runner.Run(ctx, "magpie", "data")
-	if errors.Is(res.Err, context.DeadlineExceeded) || errors.Is(res.Err, context.Canceled) {
+	if execx.IsFatalExecErr(res.Err) {
 		return Info{}, nil, []string{execx.ErrMessage(res)}, res.Err
 	}
 

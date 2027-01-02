@@ -169,10 +169,11 @@ func TestExecuteOfflineMutesRemoteTelemetrySinks(t *testing.T) {
 	t.Run("explicit --offline=false overrides ALL_CLI_OFFLINE=1", func(t *testing.T) {
 		hits.Store(0)
 		env := map[string]string{
-			"ALL_CLI_FEATURES": "telemetry-v1",
-			"ALL_CLI_OFFLINE":  "1",
-			"POSTHOG_API_KEY":  "phc_test",
-			"POSTHOG_HOST":     srv.URL,
+			"ALL_CLI_FEATURES":             "telemetry-v1",
+			"ALL_CLI_OFFLINE":              "1",
+			"POSTHOG_API_KEY":              "phc_test",
+			"POSTHOG_HOST":                 srv.URL,
+			"ALL_CLI_INSTALLATION_ID_PATH": filepath.Join(t.TempDir(), "installation-id"),
 		}
 		var stdout, stderr bytes.Buffer
 

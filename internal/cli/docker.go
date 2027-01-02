@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	diag "github.com/oldwinter/all-cli/internal/diagnose"
 	"github.com/oldwinter/all-cli/internal/execx"
@@ -144,7 +143,7 @@ it does not run Docker commands or mutate Docker configuration.`,
 			if !dryRun {
 				return fmt.Errorf("docker fix currently requires --dry-run")
 			}
-			report, err := buildDockerDiagnosticReport(cmd, runner, opts.Timeout)
+			report, err := buildDockerDiagnosticReport(cmd, opts, runner)
 			if err != nil {
 				return err
 			}
@@ -253,8 +252,8 @@ type dockerUpdateResult struct {
 	Errors   []string             `json:"errors,omitempty"`
 }
 
-func buildDockerDiagnosticReport(cmd *cobra.Command, runner execx.Runner, timeout time.Duration) (model.DiagnosticReport, error) {
-	report, err := buildStatusReport(cmd.Context(), runner, timeout, "docker")
+func buildDockerDiagnosticReport(cmd *cobra.Command, opts *rootOptions, runner execx.Runner) (model.DiagnosticReport, error) {
+	report, err := buildStatusReportWithOptions(cmd.Context(), runner, opts.timeouts(), opts.evalOptions(), "docker")
 	if err != nil {
 		return model.DiagnosticReport{}, err
 	}

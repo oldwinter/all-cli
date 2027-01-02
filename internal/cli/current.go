@@ -2,7 +2,6 @@ package cli
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/oldwinter/all-cli/internal/diagnose"
@@ -116,6 +115,7 @@ current context. Combine it with --summary-only for a one-line context health ga
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "Return status 1 when any displayed installed tool has no readable current context")
 	cmd.MarkFlagsMutuallyExclusive("markdown", "ids")
 	cmd.MarkFlagsMutuallyExclusive("markdown", "summary-only")
+	cmd.MarkFlagsMutuallyExclusive("ids", "summary-only")
 	return cmd
 }
 
@@ -126,7 +126,7 @@ func shouldShowCurrentSpinner(opts *rootOptions, ids, summaryOnly, markdown bool
 func printCurrentReport(cmd *cobra.Command, report model.StatusReport, ids, summaryOnly, markdown, unresolvedOnly bool) error {
 	switch {
 	case ids:
-		return printCurrentIDs(cmd, report.Tools)
+		return printToolIDs(cmd, report.Tools)
 	case summaryOnly:
 		output.PrintCurrentSummary(cmd.OutOrStdout(), report)
 	case markdown:
@@ -168,13 +168,4 @@ func currentContextReadable(tool model.ToolSummary) bool {
 		}
 	}
 	return false
-}
-
-func printCurrentIDs(cmd *cobra.Command, toolsList []model.ToolSummary) error {
-	for _, tool := range toolsList {
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), tool.ID); err != nil {
-			return err
-		}
-	}
-	return nil
 }

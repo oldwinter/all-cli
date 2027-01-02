@@ -3,7 +3,6 @@ package gh
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -120,7 +119,11 @@ func (a Adapter) UseAccount(ctx context.Context, hostname, user string) error {
 	}
 	res := a.runner.Run(ctx, "gh", "auth", "switch", "--hostname", hostname, "--user", user)
 	if res.Err != nil {
-		return fmt.Errorf("gh auth switch failed (exit=%d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+		cause := execx.ErrMessage(res)
+		if cause == "" {
+			return fmt.Errorf("gh auth switch failed (exit=%d)", res.ExitCode)
+		}
+		return fmt.Errorf("gh auth switch failed (exit=%d): %s", res.ExitCode, cause)
 	}
 	return nil
 }
@@ -142,7 +145,7 @@ type ghAccount struct {
 func (a Adapter) Status(ctx context.Context) (Status, []string, []string, error) {
 	res := a.runner.Run(ctx, "gh", "auth", "status", "--json", "hosts")
 	if res.Err != nil {
-		if isContextError(res.Err) || !shouldFallbackFromJSON(res) {
+		if execx.IsFatalExecErr(res.Err) || !shouldFallbackFromJSON(res) {
 			return statusCommandFailure(res)
 		}
 		return a.statusFromText(ctx)
@@ -160,7 +163,7 @@ func (a Adapter) Status(ctx context.Context) (Status, []string, []string, error)
 
 func (a Adapter) statusFromText(ctx context.Context) (Status, []string, []string, error) {
 	res := a.runner.Run(ctx, "gh", "auth", "status")
-	if isContextError(res.Err) {
+	if execx.IsFatalExecErr(res.Err) {
 		return statusCommandFailure(res)
 	}
 
@@ -202,10 +205,6 @@ func looksLikeUnsupportedJSONText(s string) bool {
 
 func looksLikeUsage(s string) bool {
 	return strings.Contains(s, "Usage:") && strings.Contains(s, "gh auth status")
-}
-
-func isContextError(err error) bool {
-	return err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled))
 }
 
 func sanitizeGHAuthError(msg string) string {

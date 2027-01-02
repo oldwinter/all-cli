@@ -134,11 +134,7 @@ func (a Adapter) EffectiveStatus(ctx context.Context) (Instance, []string, []str
 func (a Adapter) GlobalHost(ctx context.Context) (string, []string, []string, error) {
 	res := a.runner.Run(ctx, "glab", "config", "get", "host")
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return "", nil, []string{errMsg}, fmt.Errorf("glab config get host failed (exit=%d)", res.ExitCode)
+		return "", nil, []string{execx.ErrMessage(res)}, fmt.Errorf("glab config get host failed (exit=%d)", res.ExitCode)
 	}
 	return strings.TrimSpace(res.Stdout), nil, nil, nil
 }
@@ -150,7 +146,11 @@ func (a Adapter) UseHost(ctx context.Context, host string) (string, error) {
 	}
 	res := a.runner.Run(ctx, "glab", "config", "set", "--", "host", host)
 	if res.Err != nil {
-		return "", fmt.Errorf("glab config set host %q failed (exit=%d): %s", host, res.ExitCode, strings.TrimSpace(res.Stderr))
+		cause := execx.ErrMessage(res)
+		if cause == "" {
+			return "", fmt.Errorf("glab config set host %q failed (exit=%d)", host, res.ExitCode)
+		}
+		return "", fmt.Errorf("glab config set host %q failed (exit=%d): %s", host, res.ExitCode, cause)
 	}
 	after, _, _, err := a.GlobalHost(ctx)
 	if err != nil {

@@ -163,51 +163,58 @@ func TestUseJSONFailureDoesNotWriteStderr(t *testing.T) {
 	opts := &rootOptions{JSON: true, Timeout: time.Second}
 
 	tests := []struct {
-		name string
-		cmd  *cobra.Command
-		args []string
+		name    string
+		cmd     *cobra.Command
+		args    []string
+		wantErr string
 	}{
 		{
 			name: "docker",
 			cmd: newDockerCommand(opts, cliFakeRunner{results: map[string]execx.CmdResult{
-				"docker context use prod": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "context not found"},
+				"docker context use -- prod": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "context not found"},
 			}}),
-			args: []string{"use", "prod"},
+			args:    []string{"use", "prod"},
+			wantErr: "context not found",
 		},
 		{
 			name: "kubectl",
 			cmd: newKubectlCommand(opts, cliFakeRunner{results: map[string]execx.CmdResult{
-				"kubectl config use-context prod": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "context switch failed"},
+				"kubectl config use-context -- prod": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "context switch failed"},
 			}}),
-			args: []string{"use", "prod"},
+			args:    []string{"use", "prod"},
+			wantErr: "context switch failed",
 		},
 		{
 			name: "argocd",
 			cmd: newArgoCDCommand(opts, cliFakeRunner{results: map[string]execx.CmdResult{
-				"argocd context prod-admin": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "login required"},
+				"argocd context -- prod-admin": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "login required"},
 			}}),
-			args: []string{"use", "prod-admin"},
+			args:    []string{"use", "prod-admin"},
+			wantErr: "login required",
 		},
 		{
 			name: "gh",
 			cmd: newGHCommand(opts, cliFakeRunner{results: map[string]execx.CmdResult{
 				"gh auth switch --hostname github.com --user oldwinter": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "permission denied"},
 			}}),
-			args: []string{"use", "--hostname", "github.com", "--user", "oldwinter"},
+			args:    []string{"use", "--hostname", "github.com", "--user", "oldwinter"},
+			wantErr: "permission denied",
 		},
 		{
 			name: "glab",
 			cmd: newGLabCommand(opts, cliFakeRunner{results: map[string]execx.CmdResult{
-				"glab config set host gitlab.example.com": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "write failed"},
+				"glab config set -- host gitlab.example.com": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "write failed"},
 			}}),
-			args: []string{"use", "gitlab.example.com"},
+			args:    []string{"use", "gitlab.example.com"},
+			wantErr: "write failed",
 		},
 		{
 			name: "kargo",
 			cmd: newKargoCommand(opts, cliFakeRunner{results: map[string]execx.CmdResult{
-				"kargo config set-project payments": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "write failed"},
+				"kargo config set-project -- payments": {ExitCode: 1, Err: assertError("exit status 1"), Stderr: "write failed"},
 			}}),
-			args: []string{"use", "payments"},
+			args:    []string{"use", "payments"},
+			wantErr: "write failed",
 		},
 	}
 
@@ -229,8 +236,8 @@ func TestUseJSONFailureDoesNotWriteStderr(t *testing.T) {
 			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 				t.Fatalf("decode json: %v\npayload:\n%s", err, stdout)
 			}
-			if got.OK || got.Error == "" {
-				t.Fatalf("unexpected failure envelope: %#v", got)
+			if got.OK || !strings.Contains(got.Error, tt.wantErr) {
+				t.Fatalf("unexpected failure envelope: %#v (want error containing %q)", got, tt.wantErr)
 			}
 		})
 	}

@@ -56,7 +56,7 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 
 	region := execx.FirstNonEmpty(os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION"))
 	if region == "" {
-		r, w, e, _ := a.configureGet(ctx, profile, "region")
+		r, w, e, _ := a.configureGet(ctx, profile, "region", false)
 		warnings = append(warnings, w...)
 		errs = append(errs, e...)
 		region = strings.TrimSpace(r)
@@ -67,7 +67,7 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 
 	format := strings.TrimSpace(os.Getenv("AWS_DEFAULT_OUTPUT"))
 	if format == "" {
-		f, w, e, _ := a.configureGetOptional(ctx, profile, "output")
+		f, w, e, _ := a.configureGet(ctx, profile, "output", true)
 		warnings = append(warnings, w...)
 		errs = append(errs, e...)
 		format = strings.TrimSpace(f)
@@ -87,30 +87,20 @@ func currentProfile() string {
 	return p
 }
 
-func (a Adapter) configureGet(ctx context.Context, profile, key string) (string, []string, []string, error) {
-	res := a.runner.Run(ctx, "aws", "configure", "get", key, "--profile", profile)
-	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return "", nil, []string{errMsg}, fmt.Errorf("aws configure get %s failed (exit=%d)", key, res.ExitCode)
+func (a Adapter) configureGet(ctx context.Context, profile, key string, optional bool) (string, []string, []string, error) {
+	if err := execx.ValidateRequiredArg("aws profile", profile); err != nil {
+		return "", nil, []string{err.Error()}, err
 	}
-	return strings.TrimSpace(res.Stdout), nil, nil, nil
-}
-
-func (a Adapter) configureGetOptional(ctx context.Context, profile, key string) (string, []string, []string, error) {
+	if err := execx.ValidateRequiredArg("aws config key", key); err != nil {
+		return "", nil, []string{err.Error()}, err
+	}
 	res := a.runner.Run(ctx, "aws", "configure", "get", key, "--profile", profile)
 	if res.Err != nil {
 		// AWS CLI returns exit 1 with empty stderr when an optional config value is unset.
-		if strings.TrimSpace(res.Stderr) == "" && res.ExitCode == 1 {
+		if optional && strings.TrimSpace(res.Stderr) == "" && res.ExitCode == 1 {
 			return "", nil, nil, nil
 		}
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return "", nil, []string{errMsg}, fmt.Errorf("aws configure get %s failed (exit=%d)", key, res.ExitCode)
+		return "", nil, []string{execx.ErrMessage(res)}, fmt.Errorf("aws configure get %s failed (exit=%d)", key, res.ExitCode)
 	}
 	return strings.TrimSpace(res.Stdout), nil, nil, nil
 }

@@ -144,8 +144,15 @@ func newGLabUseCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 			if err != nil {
 				return reportUseFailure(cmd, opts, "glab", err)
 			}
-			cur, _, _, _ := a.Current(ctx)
 			if opts.JSON {
+				var cur map[string]string
+				if opts.offline() {
+					if def, ok := findToolByID("glab"); ok && def.OfflineCurrent != nil {
+						cur, _, _ = def.OfflineCurrent(ctx, true)
+					}
+				} else {
+					cur, _, _, _ = a.Current(ctx)
+				}
 				return output.PrintJSON(cmd.OutOrStdout(), model.UseResult{OK: true, ToolID: "glab", Current: cur})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "set glab global host to %s\n", after)

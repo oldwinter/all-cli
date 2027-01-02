@@ -4,7 +4,6 @@ package herdr
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -161,7 +160,7 @@ func (a Adapter) abbreviateHome(path string) string {
 // Inspect queries `herdr status --json` and checks config.toml existence.
 func (a Adapter) Inspect(ctx context.Context) (Info, []string, []string, error) {
 	res := a.runner.Run(ctx, "herdr", "status", "--json")
-	if errors.Is(res.Err, context.DeadlineExceeded) || errors.Is(res.Err, context.Canceled) {
+	if execx.IsFatalExecErr(res.Err) {
 		return Info{}, nil, []string{execx.ErrMessage(res)}, res.Err
 	}
 

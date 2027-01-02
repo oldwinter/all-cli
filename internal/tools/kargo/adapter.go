@@ -1,7 +1,6 @@
 package kargo
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"strings"
@@ -48,11 +47,7 @@ type Config struct {
 func (a Adapter) ViewConfig(ctx context.Context) (Config, []string, []string, error) {
 	res := a.runner.Run(ctx, "kargo", "config", "view")
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return Config{}, nil, []string{errMsg}, fmt.Errorf("kargo config view failed (exit=%d)", res.ExitCode)
+		return Config{}, nil, []string{execx.ErrMessage(res)}, fmt.Errorf("kargo config view failed (exit=%d)", res.ExitCode)
 	}
 	return parseConfigView(res.Stdout)
 }
@@ -63,11 +58,7 @@ func (a Adapter) SetDefaultProject(ctx context.Context, project string) error {
 	}
 	res := a.runner.Run(ctx, "kargo", "config", "set-project", "--", project)
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return fmt.Errorf("kargo config set-project failed (exit=%d): %s", res.ExitCode, errMsg)
+		return fmt.Errorf("kargo config set-project failed (exit=%d): %s", res.ExitCode, execx.ErrMessage(res))
 	}
 	return nil
 }
@@ -77,9 +68,8 @@ func parseConfigView(stdout string) (Config, []string, []string, error) {
 	warnings := []string{}
 	errs := []string{}
 
-	scanner := bufio.NewScanner(strings.NewReader(stdout))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for _, rawLine := range strings.Split(stdout, "\n") {
+		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
@@ -101,10 +91,6 @@ func parseConfigView(stdout string) (Config, []string, []string, error) {
 		default:
 			// ignore
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		errs = append(errs, err.Error())
-		return cfg, warnings, errs, err
 	}
 	return cfg, warnings, errs, nil
 }

@@ -72,26 +72,8 @@ func printStatusSummary(w io.Writer, report model.StatusReport) {
 		len(report.Tools), label, installed, attention)
 }
 
-// statusNeedsAttention mirrors the --quiet filter: anything not installed,
-// unconfigured, or carrying warnings/errors (excluding the informational
-// offline-skip warning on locally configured tools).
 func statusNeedsAttention(tool model.ToolSummary) bool {
-	if !tool.Installed {
-		return true
-	}
-	if tool.ConfiguredState == model.ConfiguredNo {
-		return true
-	}
-	if len(tool.Errors) > 0 {
-		return true
-	}
-	if len(tool.Warnings) == 0 {
-		return false
-	}
-	if tool.ConfiguredState == model.ConfiguredYes && model.IsOnlyOfflineSkippedWarning(tool.Warnings) {
-		return false
-	}
-	return true
+	return tool.NeedsAttention()
 }
 
 func printStatusTableFlat(w io.Writer, report model.StatusReport) {

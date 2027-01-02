@@ -1,7 +1,6 @@
 package argocd
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"strings"
@@ -53,11 +52,7 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 func (a Adapter) ListContexts(ctx context.Context) ([]Context, []string, []string, error) {
 	res := a.runner.Run(ctx, "argocd", "context")
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return nil, nil, []string{errMsg}, fmt.Errorf("argocd context failed (exit=%d)", res.ExitCode)
+		return nil, nil, []string{execx.ErrMessage(res)}, fmt.Errorf("argocd context failed (exit=%d)", res.ExitCode)
 	}
 	return parseContextTable(res.Stdout)
 }
@@ -68,11 +63,7 @@ func (a Adapter) UseContext(ctx context.Context, contextName string) error {
 	}
 	res := a.runner.Run(ctx, "argocd", "context", "--", contextName)
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return fmt.Errorf("argocd context %q failed (exit=%d): %s", contextName, res.ExitCode, errMsg)
+		return fmt.Errorf("argocd context %q failed (exit=%d): %s", contextName, res.ExitCode, execx.ErrMessage(res))
 	}
 	return nil
 }
@@ -82,11 +73,10 @@ func parseContextTable(stdout string) ([]Context, []string, []string, error) {
 	warnings := []string{}
 	errs := []string{}
 
-	scanner := bufio.NewScanner(strings.NewReader(stdout))
 	lineNum := 0
-	for scanner.Scan() {
+	for _, rawLine := range strings.Split(stdout, "\n") {
 		lineNum++
-		line := strings.TrimRight(scanner.Text(), "\r")
+		line := strings.TrimRight(rawLine, "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -121,10 +111,6 @@ func parseContextTable(stdout string) ([]Context, []string, []string, error) {
 			Server:    fields[1],
 			IsCurrent: false,
 		})
-	}
-	if err := scanner.Err(); err != nil {
-		errs = append(errs, err.Error())
-		return out, warnings, errs, err
 	}
 	return out, warnings, errs, nil
 }

@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"bytes"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -53,7 +53,7 @@ func TestZeroArgCommandsRejectExtraArgs(t *testing.T) {
 
 	for _, path := range paths {
 		path := path
-		t.Run(joinPath(path), func(t *testing.T) {
+		t.Run(strings.Join(path, "_"), func(t *testing.T) {
 			t.Parallel()
 
 			args := append(append([]string{}, path...), "unexpected-positional-arg")
@@ -67,27 +67,35 @@ func TestZeroArgCommandsRejectExtraArgs(t *testing.T) {
 
 // TestCommandsWithOptionalArgsStillAcceptThem guards the other side of the
 // change: commands that legitimately take a positional argument must keep
-// working.
+// working without invoking real host CLIs during tests.
 func TestCommandsWithOptionalArgsStillAcceptThem(t *testing.T) {
 	t.Parallel()
 
-	tests := [][]string{
-		{"catalog", "kubernetes"},
-		{"describe", "kubectl"},
-		{"kubectl", "use", "some-context"},
-		{"docker", "use", "some-context"},
+	tests := []struct {
+		path []string
+		args []string
+	}{
+		{path: []string{"catalog"}, args: []string{"kubernetes"}},
+		{path: []string{"describe"}, args: []string{"kubectl"}},
+		{path: []string{"kubectl", "use"}, args: []string{"some-context"}},
+		{path: []string{"docker", "use"}, args: []string{"some-context"}},
 	}
 
-	for _, args := range tests {
-		args := args
-		t.Run(joinPath(args), func(t *testing.T) {
+	for _, tt := range tests {
+		tt := tt
+		t.Run(strings.Join(append(append([]string{}, tt.path...), tt.args...), "_"), func(t *testing.T) {
 			t.Parallel()
 
-			// The command may still fail (no real tool behind it), but it must
-			// not fail with an argument-validation error.
-			err := executeForArgsTest(args)
-			if err != nil && isArgsValidationError(err) {
-				t.Fatalf("%v: unexpected argument-validation error: %v", args, err)
+			root := NewRootCommand()
+			cmd, _, err := root.Find(tt.path)
+			if err != nil {
+				t.Fatalf("Find(%v): %v", tt.path, err)
+			}
+			if cmd.Args == nil {
+				t.Fatalf("%v: expected explicit Args validator", tt.path)
+			}
+			if err := cmd.Args(cmd, tt.args); err != nil {
+				t.Fatalf("%v with args %v: unexpected argument-validation error: %v", tt.path, tt.args, err)
 			}
 		})
 	}
@@ -102,36 +110,4 @@ func executeForArgsTest(args []string) error {
 	root.SilenceErrors = true
 	root.SilenceUsage = true
 	return root.Execute()
-}
-
-// isArgsValidationError reports whether err came from cobra's Args validator.
-func isArgsValidationError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	for _, needle := range []string{
-		"unknown command",
-		"accepts at most",
-		"accepts between",
-		"accepts ",
-		"requires at least",
-		"required flag",
-	} {
-		if bytes.Contains([]byte(msg), []byte(needle)) {
-			return true
-		}
-	}
-	return false
-}
-
-func joinPath(parts []string) string {
-	out := ""
-	for i, p := range parts {
-		if i > 0 {
-			out += "_"
-		}
-		out += p
-	}
-	return out
 }

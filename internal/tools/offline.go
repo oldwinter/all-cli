@@ -66,44 +66,13 @@ func fileExists(path string) bool {
 type presentBool bool
 
 func (p *presentBool) UnmarshalJSON(data []byte) error {
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
+	present, err := execx.HasJSONValue(data)
+	if err != nil {
 		*p = false
 		return err
 	}
-	*p = presentBool(jsonValuePresent(v))
+	*p = presentBool(present)
 	return nil
-}
-
-// jsonValuePresent reports whether a decoded JSON value contains any non-empty
-// credential indicator without retaining secret strings.
-func jsonValuePresent(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case string:
-		return strings.TrimSpace(x) != ""
-	case float64:
-		return x != 0
-	case []any:
-		for _, elem := range x {
-			if jsonValuePresent(elem) {
-				return true
-			}
-		}
-		return false
-	case map[string]any:
-		for _, elem := range x {
-			if jsonValuePresent(elem) {
-				return true
-			}
-		}
-		return false
-	default:
-		return false
-	}
 }
 
 // parseYAMLScalarValue normalizes a simple YAML scalar value, stripping
@@ -1010,7 +979,13 @@ func inspectNetlifyLocal(env localProbeEnv) netlifyLocalInfo {
 			}
 		}
 		if !info.HasFileToken {
-			for uid, user := range cfg.Users {
+			uids := make([]string, 0, len(cfg.Users))
+			for uid := range cfg.Users {
+				uids = append(uids, uid)
+			}
+			sort.Strings(uids)
+			for _, uid := range uids {
+				user := cfg.Users[uid]
 				if user.Auth {
 					info.HasFileToken = true
 					if info.UserID == "" {

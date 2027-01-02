@@ -163,8 +163,15 @@ func newGHUseCommand(opts *rootOptions, runner execx.Runner) *cobra.Command {
 			if err := a.UseAccount(ctx, hostname, user); err != nil {
 				return reportUseFailure(cmd, opts, "gh", err)
 			}
-			cur, _, _, _ := a.Current(ctx)
 			if opts.JSON {
+				var cur map[string]string
+				if opts.offline() {
+					if def, ok := findToolByID("gh"); ok && def.OfflineCurrent != nil {
+						cur, _, _ = def.OfflineCurrent(ctx, true)
+					}
+				} else {
+					cur, _, _, _ = a.Current(ctx)
+				}
 				return output.PrintJSON(cmd.OutOrStdout(), model.UseResult{OK: true, ToolID: "gh", Current: cur})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "switched gh account to %s@%s\n", user, hostname)

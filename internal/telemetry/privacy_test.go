@@ -164,19 +164,19 @@ func TestErrorClass(t *testing.T) {
 	tests := []struct {
 		name string
 		err  error
-		want string
+		want ErrorClass
 	}{
-		{"nil", nil, "none"},
-		{"deadline", context.DeadlineExceeded, "timeout"},
-		{"canceled", context.Canceled, "canceled"},
-		{"exit error", exitErr, "exit_nonzero"},
-		{"not found", errors.New("exec: \"docker\": executable file not found in %PATH%"), "not_found"},
-		{"permission", errors.New("open file: permission denied"), "permission_denied"},
-		{"usage", errors.New(`unknown flag: --fix`), "invalid_usage"},
-		{"snapshot", errors.New("parse snapshot stdin: missing schema_version"), "invalid_snapshot"},
-		{"network", errors.New("dial tcp: connection refused"), "network"},
-		{"generic failure", errors.New("docker context use failed"), "command_failed"},
-		{"fallback", errors.New("something odd"), "error"},
+		{"nil", nil, ErrorClassNone},
+		{"deadline", context.DeadlineExceeded, ErrorClassTimeout},
+		{"canceled", context.Canceled, ErrorClassCanceled},
+		{"exit error", exitErr, ErrorClassExitNonzero},
+		{"not found", errors.New("exec: \"docker\": executable file not found in %PATH%"), ErrorClassNotFound},
+		{"permission", errors.New("open file: permission denied"), ErrorClassPermissionDenied},
+		{"usage", errors.New(`unknown flag: --fix`), ErrorClassInvalidUsage},
+		{"snapshot", errors.New("parse snapshot stdin: missing schema_version"), ErrorClassInvalidSnapshot},
+		{"network", errors.New("dial tcp: connection refused"), ErrorClassNetwork},
+		{"generic failure", errors.New("docker context use failed"), ErrorClassCommandFailed},
+		{"fallback", errors.New("something odd"), ErrorClassGeneric},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -259,6 +259,32 @@ type UseResult struct {
 	Error   string            `json:"error,omitempty"`
 }
 
+// NeedsAttention reports whether a tool summary should surface in --quiet,
+// --healthy-only, --exit-code, --sort attention, and summary counts: anything
+// not installed, unconfigured, or carrying warnings/errors.
+//
+// In --offline mode, a locally configured tool (configured_state=yes) whose
+// only warning is the informational offline-skip notice is not treated as
+// needing attention.
+func (t ToolSummary) NeedsAttention() bool {
+	if !t.Installed {
+		return true
+	}
+	if t.ConfiguredState == ConfiguredNo {
+		return true
+	}
+	if len(t.Errors) > 0 {
+		return true
+	}
+	if len(t.Warnings) == 0 {
+		return false
+	}
+	if t.ConfiguredState == ConfiguredYes && IsOnlyOfflineSkippedWarning(t.Warnings) {
+		return false
+	}
+	return true
+}
+
 // IsOnlyOfflineSkippedWarning reports whether warnings contains at least one
 // non-blank entry and every non-blank entry equals OfflineSkippedWarning.
 func IsOnlyOfflineSkippedWarning(warnings []string) bool {
