@@ -16,6 +16,7 @@ import (
 )
 
 func TestRecorderSendsContextualizedSentryAndMinimizedPostHogEvents(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	requests := make(map[string][]byte)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +102,7 @@ func TestRecorderSendsContextualizedSentryAndMinimizedPostHogEvents(t *testing.T
 }
 
 func TestSinkFailureDoesNotBlockOtherSinks(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))

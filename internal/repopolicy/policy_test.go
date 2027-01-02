@@ -11,6 +11,7 @@ import (
 )
 
 func TestAuditRejectsOversizedFiles(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		content string
@@ -33,6 +34,7 @@ func TestAuditRejectsOversizedFiles(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root := newTestRepository(t, map[string]string{
 				"internal/example.txt": tt.content,
 			})
@@ -52,6 +54,7 @@ func TestAuditRejectsOversizedFiles(t *testing.T) {
 }
 
 func TestAuditRequiresIssueLinkedDebtMarkers(t *testing.T) {
+	t.Parallel()
 	marker := "TO" + "DO"
 	root := newTestRepository(t, map[string]string{
 		"internal/bad.go":  "package internal\n// " + marker + ": remove fallback\n",
@@ -73,6 +76,7 @@ func TestAuditRequiresIssueLinkedDebtMarkers(t *testing.T) {
 }
 
 func TestAuditReportsAllViolationsInStableOrder(t *testing.T) {
+	t.Parallel()
 	root := newTestRepository(t, map[string]string{
 		"z.go":  "package z\n// FIXME: issue missing\n",
 		"a.txt": strings.Repeat("x", 12),
@@ -96,6 +100,7 @@ func TestAuditReportsAllViolationsInStableOrder(t *testing.T) {
 }
 
 func TestCheckAgentGuideRejectsUnknownRecipesAndBrokenLinks(t *testing.T) {
+	t.Parallel()
 	root := newTestRepository(t, map[string]string{
 		"AGENTS.md": "# Agent guide\nRun `just ci` and `just missing`.\nSee [operations](docs/missing.md).\n",
 		"justfile":  "ci:\n    go test ./...\n",
@@ -117,6 +122,7 @@ func TestCheckAgentGuideRejectsUnknownRecipesAndBrokenLinks(t *testing.T) {
 }
 
 func TestCheckAgentGuideAcceptsExistingRecipesAndLinks(t *testing.T) {
+	t.Parallel()
 	root := newTestRepository(t, map[string]string{
 		"AGENTS.md":         "# Agent guide\nRun `just ci`.\nSee [operations](docs/runbook.md#recovery).\n",
 		"justfile":          "ci:\n    go test ./...\n",
@@ -156,6 +162,7 @@ func repositoryRoot(t *testing.T) string {
 }
 
 func TestRepositoryPolicy(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 
 	violations, err := Audit(root, Limits{MaxBytes: 1_048_576, MaxLines: 1_500})

@@ -14,6 +14,7 @@ import (
 )
 
 func TestRecorderWritesStructuredLifecycleAndPrometheusMetrics(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	logPath := filepath.Join(root, "events.jsonl")
 	metricsPath := filepath.Join(root, "all-cli.prom")
@@ -72,6 +73,7 @@ func TestRecorderWritesStructuredLifecycleAndPrometheusMetrics(t *testing.T) {
 }
 
 func TestRecorderGeneratesTraceAndDoesNotLogErrorDetails(t *testing.T) {
+	t.Parallel()
 	logPath := filepath.Join(t.TempDir(), "events.jsonl")
 	recorder, err := New(Config{LogPath: logPath})
 	if err != nil {
@@ -99,6 +101,7 @@ func TestRecorderGeneratesTraceAndDoesNotLogErrorDetails(t *testing.T) {
 }
 
 func TestPrometheusMetricsAggregateAcrossRecorderInstances(t *testing.T) {
+	t.Parallel()
 	metricsPath := filepath.Join(t.TempDir(), "all-cli.prom")
 	for _, resultErr := range []error{nil, errors.New("failed")} {
 		recorder, err := New(Config{MetricsPath: metricsPath})
@@ -126,6 +129,7 @@ func TestPrometheusMetricsAggregateAcrossRecorderInstances(t *testing.T) {
 }
 
 func TestStructuredLogFailureDoesNotBlockMetrics(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	notDirectory := filepath.Join(root, "not-a-directory")
 	if err := os.WriteFile(notDirectory, []byte("file"), 0o600); err != nil {
