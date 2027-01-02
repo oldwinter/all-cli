@@ -83,6 +83,29 @@ func TestGHCredentialStorageOnlineAndOffline(t *testing.T) {
 			t.Fatalf("got %q, want env", got)
 		}
 	})
+
+	t.Run("offline hosts.yml with null or comment oauth_token infers keychain", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTestFile(t, filepath.Join(dir, "hosts.yml"), "github.com:\n  user: alice\n  oauth_token: # stored in keyring\n")
+		env := testProbeEnv(t, map[string]string{"GH_CONFIG_DIR": dir}, dir, dir)
+		if got := ghCredentialStorage(context.Background(), nil, true, env); got != model.CredentialStorageKeychain {
+			t.Fatalf("comment oauth_token got %q, want keychain", got)
+		}
+		writeTestFile(t, filepath.Join(dir, "hosts.yml"), "github.com:\n  user: alice\n  oauth_token: null\n")
+		if got := ghCredentialStorage(context.Background(), nil, true, env); got != model.CredentialStorageKeychain {
+			t.Fatalf("null oauth_token got %q, want keychain", got)
+		}
+	})
+
+	t.Run("offline enterprise env token returns env", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		env := testProbeEnv(t, map[string]string{"GH_ENTERPRISE_TOKEN": "ghp_ent"}, dir, dir)
+		if got := ghCredentialStorage(context.Background(), nil, true, env); got != model.CredentialStorageEnv {
+			t.Fatalf("got %q, want env", got)
+		}
+	})
 }
 
 func TestDockerCredentialStorage(t *testing.T) {
@@ -97,6 +120,9 @@ func TestDockerCredentialStorage(t *testing.T) {
 		{name: "desktop credsStore", content: `{"credsStore":"desktop"}`, want: model.CredentialStorageKeychain},
 		{name: "credHelpers wincred", content: `{"credHelpers":{"ghcr.io":"wincred"}}`, want: model.CredentialStorageKeychain},
 		{name: "file auths only", content: `{"auths":{"https://index.docker.io/v1/":{"auth":"dXNlcjpwYXNz"}}}`, want: model.CredentialStorageFile},
+		{name: "file identitytoken auths", content: `{"auths":{"https://index.docker.io/v1/":{"identitytoken":"tok"}}}`, want: model.CredentialStorageFile},
+		{name: "empty auths placeholder", content: `{"auths":{"https://index.docker.io/v1/":{}}}`, want: model.CredentialStorageUnknown},
+		{name: "blank auth value", content: `{"auths":{"https://index.docker.io/v1/":{"auth":"   "}}}`, want: model.CredentialStorageUnknown},
 		{name: "empty config", content: `{}`, want: model.CredentialStorageUnknown},
 	}
 	for _, tt := range tests {
@@ -163,11 +189,15 @@ func TestGLabAndArgoCDCredentialStorage(t *testing.T) {
 			t.Fatalf("glab env = %q", got)
 		}
 		// Empty or host-only config.yml without token must not misreport file.
-		writeTestFile(t, filepath.Join(dir, "config.yml"), "host: gitlab.com\nhosts:\n  gitlab.com:\n    git_protocol: ssh\n")
+		writeTestFile(t, filepath.Join(dir, "config.yml"), "host: gitlab.com\nhosts:\n  gitlab.com:\n    git_protocol: ssh\n    token: # keyring\n")
 		if got := glabCredentialStorage(testProbeEnv(t, map[string]string{"GLAB_CONFIG_DIR": dir}, dir, dir)); got != model.CredentialStorageUnknown {
-			t.Fatalf("glab unauthenticated config.yml = %q, want unknown", got)
+			t.Fatalf("glab comment token config.yml = %q, want unknown", got)
 		}
-		writeTestFile(t, filepath.Join(dir, "config.yml"), "host: gitlab.com\nhosts:\n  gitlab.com:\n    user: alice\n    token: glpat-secret\n")
+		writeTestFile(t, filepath.Join(dir, "config.yml"), "host: gitlab.com\nhosts:\n  gitlab.com:\n    user: alice\n    token: null\n")
+		if got := glabCredentialStorage(testProbeEnv(t, map[string]string{"GLAB_CONFIG_DIR": dir}, dir, dir)); got != model.CredentialStorageUnknown {
+			t.Fatalf("glab null token config.yml = %q, want unknown", got)
+		}
+		writeTestFile(t, filepath.Join(dir, "config.yml"), "host: gitlab.com\nhosts:\n  gitlab.com:\n    user: alice\n    token: 'glpat-secret#1'\n")
 		if got := glabCredentialStorage(testProbeEnv(t, map[string]string{"GLAB_CONFIG_DIR": dir}, dir, dir)); got != model.CredentialStorageFile {
 			t.Fatalf("glab file = %q, want file", got)
 		}
@@ -262,5 +292,193 @@ func TestCloudPlatformsCredentialStorage(t *testing.T) {
 				t.Fatalf("%s unknown = %q, want unknown", tc.name, got)
 			}
 		})
+	}
+}
+
+func TestKubectlCredentialStorage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		config string
+		want   model.CredentialStorageKind
+	}{
+		{
+			name: "exec credential helper reports keychain",
+			config: `current-context: prod
+contexts:
+  - name: prod
+    context: { user: prod-user }
+users:
+  - name: prod-user
+    user:
+      exec:
+        command: aws
+`,
+			want: model.CredentialStorageKeychain,
+		},
+		{
+			name: "inline token reports file",
+			config: `current-context: dev
+contexts:
+  - name: dev
+    context: { user: dev-user }
+users:
+  - name: dev-user
+    user:
+      token: SECRET_TOKEN
+`,
+			want: model.CredentialStorageFile,
+		},
+		{
+			name: "client cert and key data report file",
+			config: `current-context: kind
+contexts:
+  - name: kind
+    context: { user: kind-user }
+users:
+  - name: kind-user
+    user:
+      client-certificate-data: CERT_DATA
+      client-key-data: KEY_DATA
+`,
+			want: model.CredentialStorageFile,
+		},
+		{
+			name: "auth-provider with access-token reports file",
+			config: `current-context: gke
+contexts:
+  - name: gke
+    context: { user: gke-user }
+users:
+  - name: gke-user
+    user:
+      auth-provider:
+        name: gcp
+        config:
+          access-token: ACCESS_SECRET
+`,
+			want: model.CredentialStorageFile,
+		},
+		{
+			name: "auth-provider without inline token reports unknown",
+			config: `current-context: gke
+contexts:
+  - name: gke
+    context: { user: gke-user }
+users:
+  - name: gke-user
+    user:
+      auth-provider:
+        name: gcp
+        config:
+          cmd-path: /usr/bin/gcloud
+`,
+			want: model.CredentialStorageUnknown,
+		},
+		{
+			name: "unset current-context does not guess from inactive user",
+			config: `contexts:
+  - name: dev
+    context: { user: dev-user }
+users:
+  - name: dev-user
+    user:
+      token: SECRET_TOKEN
+`,
+			want: model.CredentialStorageUnknown,
+		},
+		{
+			name: "missing target user reports unknown",
+			config: `current-context: dev
+contexts:
+  - name: dev
+    context: { user: missing-user }
+users: []
+`,
+			want: model.CredentialStorageUnknown,
+		},
+		{
+			name: "blank exec command and null token report unknown",
+			config: `current-context: dev
+contexts:
+  - name: dev
+    context: { user: dev-user }
+users:
+  - name: dev-user
+    user:
+      exec:
+        command: "   "
+      token: null
+      password: false
+`,
+			want: model.CredentialStorageUnknown,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			cfg := filepath.Join(dir, ".kube", "config")
+			writeTestFile(t, cfg, tt.config)
+			env := testProbeEnv(t, nil, dir, dir)
+			if got := kubectlCredentialStorage(env); got != tt.want {
+				t.Fatalf("kubectlCredentialStorage() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("merges multi-file KUBECONFIG and skips invalid YAML", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		badFile := filepath.Join(dir, "bad.yaml")
+		ctxFile := filepath.Join(dir, "ctx.yaml")
+		userFile := filepath.Join(dir, "user.yaml")
+		writeTestFile(t, badFile, "current-context: [unclosed")
+		writeTestFile(t, ctxFile, `current-context: prod
+contexts:
+  - name: prod
+    context: { user: prod-user }
+`)
+		writeTestFile(t, userFile, `users:
+  - name: prod-user
+    user:
+      exec:
+        command: gke-gcloud-auth-plugin
+`)
+		kubeconfig := badFile + string(filepath.ListSeparator) + ctxFile + string(filepath.ListSeparator) + userFile
+		env := testProbeEnv(t, map[string]string{"KUBECONFIG": kubeconfig}, dir, dir)
+		if got := kubectlCredentialStorage(env); got != model.CredentialStorageKeychain {
+			t.Fatalf("merged KUBECONFIG got %q, want keychain", got)
+		}
+	})
+}
+
+func TestKubectlRegistryCredentialStorageOffline(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "kubeconfig")
+	writeTestFile(t, cfg, `current-context: dev
+contexts:
+  - name: dev
+    context: { user: dev-user }
+users:
+  - name: dev-user
+    user:
+      token: SECRET
+`)
+	t.Setenv("KUBECONFIG", cfg)
+	def, ok := FindByID("kubectl")
+	if !ok {
+		t.Fatal("kubectl missing from registry")
+	}
+	if def.CredentialStorage == nil {
+		t.Fatal("kubectl missing CredentialStorage callback")
+	}
+	def.Binary = "go"
+	runner := &staticRunner{}
+	got := def.CredentialStorage(context.Background(), runner, true, true)
+	if got != model.CredentialStorageFile || runner.calls != 0 {
+		t.Fatalf("got %q calls=%d; want file, 0", got, runner.calls)
 	}
 }

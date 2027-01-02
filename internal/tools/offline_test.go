@@ -436,3 +436,196 @@ hosts:
 		}
 	})
 }
+
+func TestPresentBoolEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{name: "null", raw: `null`, want: false},
+		{name: "false", raw: `false`, want: false},
+		{name: "empty string", raw: `""`, want: false},
+		{name: "whitespace string", raw: `"   "`, want: false},
+		{name: "zero", raw: `0`, want: false},
+		{name: "empty object", raw: `{}`, want: false},
+		{name: "empty array", raw: `[]`, want: false},
+		{name: "nested empty token", raw: `{"token":""}`, want: false},
+		{name: "nested null token", raw: `{"token":null}`, want: false},
+		{name: "nested false token", raw: `{"token":false}`, want: false},
+		{name: "true", raw: `true`, want: true},
+		{name: "non-empty string", raw: `"SECRET"`, want: true},
+		{name: "nested non-empty token", raw: `{"token":"SECRET"}`, want: true},
+		{name: "array with value", raw: `["", "SECRET"]`, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got presentBool
+			if err := got.UnmarshalJSON([]byte(tt.raw)); err != nil {
+				t.Fatalf("UnmarshalJSON(%s): %v", tt.raw, err)
+			}
+			if bool(got) != tt.want {
+				t.Fatalf("presentBool(%s) = %v, want %v", tt.raw, bool(got), tt.want)
+			}
+		})
+	}
+}
+
+func TestOfflineYAMLCommentAndNullHandling(t *testing.T) {
+	t.Parallel()
+
+	t.Run("gh ignores comment and null values and preserves quoted hashes", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTestFile(t, filepath.Join(dir, "hosts.yml"), `github.com:
+    user: octocat # active account
+    git_protocol: ssh # preferred
+    oauth_token: # stored in keyring
+ghe.example.com:
+    user: null
+    oauth_token: ~
+`)
+		env := testProbeEnv(t, map[string]string{"GH_CONFIG_DIR": dir}, dir, dir)
+		info := inspectGHLocal(env)
+		if info.HasFileOAuthToken {
+			t.Fatalf("expected HasFileOAuthToken=false for comment/null tokens, got true")
+		}
+		if got := info.Hosts["github.com"]; got.ActiveUser != "octocat" || got.GitProtocol != "ssh" || got.HasToken {
+			t.Fatalf("unexpected github.com entry: %#v", got)
+		}
+		if got := info.Hosts["ghe.example.com"]; got.ActiveUser != "" || got.HasToken {
+			t.Fatalf("unexpected ghe.example.com entry: %#v", got)
+		}
+
+		writeTestFile(t, filepath.Join(dir, "hosts.yml"), `github.com:
+    user: octocat
+    oauth_token: "gho_SECRET#123" # inline comment
+`)
+		quoted := inspectGHLocal(env)
+		if !quoted.HasFileOAuthToken || !quoted.Hosts["github.com"].HasToken {
+			t.Fatalf("expected quoted oauth_token with '#' to count as present: %#v", quoted)
+		}
+		cur, _, _ := ghOfflineCurrent(env)
+		for _, v := range cur {
+			if strings.Contains(v, "SECRET") {
+				t.Fatalf("secret leaked in ghOfflineCurrent: %#v", cur)
+			}
+		}
+	})
+
+	t.Run("glab ignores comment and null token values and preserves quoted hashes", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTestFile(t, filepath.Join(dir, "config.yml"), `host: # unset
+hosts:
+  gitlab.example.com:
+    user: null
+    token: # managed externally
+  gitlab.second.example:
+    user: alice
+    token: null
+`)
+		env := testProbeEnv(t, map[string]string{"GLAB_CONFIG_DIR": dir}, dir, dir)
+		info := inspectGLabLocal(env)
+		if info.GlobalHost != "" {
+			t.Fatalf("GlobalHost = %q, want empty", info.GlobalHost)
+		}
+		if info.Hosts["gitlab.example.com"].HasToken || info.Hosts["gitlab.example.com"].User != "" {
+			t.Fatalf("unexpected first host: %#v", info.Hosts["gitlab.example.com"])
+		}
+		if info.Hosts["gitlab.second.example"].HasToken {
+			t.Fatalf("expected null token to be absent: %#v", info.Hosts["gitlab.second.example"])
+		}
+
+		writeTestFile(t, filepath.Join(dir, "config.yml"), `host: gitlab.example.com # default
+hosts:
+  gitlab.example.com:
+    user: alice
+    token: 'glpat-SECRET#456'
+`)
+		quoted := inspectGLabLocal(env)
+		if quoted.GlobalHost != "gitlab.example.com" || !quoted.Hosts["gitlab.example.com"].HasToken {
+			t.Fatalf("unexpected quoted glab info: %#v", quoted)
+		}
+	})
+}
+
+func TestGHOfflineEnterpriseTokenAndGHHost(t *testing.T) {
+	t.Parallel()
+
+	t.Run("enterprise token without GH_HOST does not guess github.com", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		env := testProbeEnv(t, map[string]string{"GH_ENTERPRISE_TOKEN": "ghp_ENT_SECRET"}, dir, dir)
+		state, warnings, _ := ghOfflineConfigured(env)
+		if state != model.ConfiguredYes || !slices.Contains(warnings, OfflineSkippedWarning) {
+			t.Fatalf("state=%q warnings=%v", state, warnings)
+		}
+		cur, _, _ := ghOfflineCurrent(env)
+		if cur != nil {
+			t.Fatalf("expected nil current without GH_HOST, got %#v", cur)
+		}
+		st, _, _ := ghOfflineStatus(env)
+		if len(st.Hosts) != 0 {
+			t.Fatalf("expected empty hosts without GH_HOST, got %#v", st.Hosts)
+		}
+	})
+
+	t.Run("enterprise token with GH_HOST reports that host", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		env := testProbeEnv(t, map[string]string{
+			"GITHUB_ENTERPRISE_TOKEN": "ghp_ENT_SECRET",
+			"GH_HOST":                 "ghe.example.com",
+		}, dir, dir)
+		cur, _, _ := ghOfflineCurrent(env)
+		if cur["hostname"] != "ghe.example.com" {
+			t.Fatalf("cur = %#v, want hostname=ghe.example.com", cur)
+		}
+		st, _, _ := ghOfflineStatus(env)
+		if len(st.Hosts) != 1 || st.Hosts[0].Hostname != "ghe.example.com" || st.Hosts[0].Accounts[0].TokenSource != "env" {
+			t.Fatalf("unexpected status: %#v", st)
+		}
+	})
+
+	t.Run("GH_HOST selects matching host from multi-host hosts.yml without warning", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTestFile(t, filepath.Join(dir, "hosts.yml"), `github.com:
+    user: public-user
+ghe.example.com:
+    user: corp-user
+`)
+		env := testProbeEnv(t, map[string]string{
+			"GH_CONFIG_DIR": dir,
+			"GH_HOST":       "ghe.example.com",
+		}, dir, dir)
+		cur, warnings, _ := ghOfflineCurrent(env)
+		if cur["hostname"] != "ghe.example.com" || cur["user"] != "corp-user" {
+			t.Fatalf("cur = %#v", cur)
+		}
+		if len(warnings) != 1 || warnings[0] != OfflineSkippedWarning {
+			t.Fatalf("expected only offline warning when GH_HOST selects host, got %#v", warnings)
+		}
+	})
+}
+
+func TestRailwayAndNetlifyRejectFalseAndEmptyAuth(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, ".railway", "config.json"), `{"user":{"token":false}}`)
+	writeTestFile(t, filepath.Join(dir, "netlify", "config.json"), `{"users":{"u1":{"auth":{"token":"   "}}}}`)
+	env := testProbeEnv(t, nil, dir, dir)
+
+	if s, _, _ := railwayOfflineConfigured(env); s != model.ConfiguredUnknown {
+		t.Fatalf("railway false token state = %q, want unknown", s)
+	}
+	if s, _, _ := netlifyOfflineConfigured(env); s != model.ConfiguredUnknown {
+		t.Fatalf("netlify blank auth token state = %q, want unknown", s)
+	}
+}

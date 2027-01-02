@@ -66,9 +66,97 @@ func fileExists(path string) bool {
 type presentBool bool
 
 func (p *presentBool) UnmarshalJSON(data []byte) error {
-	trimmed := strings.TrimSpace(string(data))
-	*p = len(trimmed) > 0 && trimmed != "null" && trimmed != `""` && trimmed != "{}"
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		*p = false
+		return err
+	}
+	*p = presentBool(jsonValuePresent(v))
 	return nil
+}
+
+// jsonValuePresent reports whether a decoded JSON value contains any non-empty
+// credential indicator without retaining secret strings.
+func jsonValuePresent(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return strings.TrimSpace(x) != ""
+	case float64:
+		return x != 0
+	case []any:
+		for _, elem := range x {
+			if jsonValuePresent(elem) {
+				return true
+			}
+		}
+		return false
+	case map[string]any:
+		for _, elem := range x {
+			if jsonValuePresent(elem) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+// parseYAMLScalarValue normalizes a simple YAML scalar value, stripping
+// unquoted inline comments, matching outer quotes, and treating unquoted null/~
+// as empty. Callers inspecting token keys must only test for non-emptiness and
+// never retain the returned string.
+func parseYAMLScalarValue(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if quote := trimmed[0]; quote == '"' || quote == '\'' {
+		if end := findClosingYAMLQuote(trimmed, quote); end > 0 {
+			return strings.TrimSpace(trimmed[1:end])
+		}
+		return strings.TrimSpace(strings.Trim(trimmed, `"'`))
+	}
+	uncommented := stripUnquotedYAMLComment(trimmed)
+	switch strings.ToLower(uncommented) {
+	case "", "null", "~":
+		return ""
+	default:
+		return uncommented
+	}
+}
+
+func findClosingYAMLQuote(s string, quote byte) int {
+	for i := 1; i < len(s); i++ {
+		if quote == '"' && s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == quote {
+			if quote == '\'' && i+1 < len(s) && s[i+1] == '\'' {
+				i++
+				continue
+			}
+			return i
+		}
+	}
+	return -1
+}
+
+func stripUnquotedYAMLComment(s string) string {
+	if strings.HasPrefix(s, "#") {
+		return ""
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] == '#' && (s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return s
 }
 
 // --- gh local inspection ---
@@ -82,15 +170,20 @@ type ghLocalHost struct {
 
 type ghLocalInfo struct {
 	HasEnvToken       bool
+	HasPublicEnvToken bool
 	HasFileOAuthToken bool
+	EnvHost           string
 	HasHostsFile      bool
 	Hosts             map[string]ghLocalHost
 }
 
 func inspectGHLocal(env localProbeEnv) ghLocalInfo {
+	hasPublic := env.hasAnyNonEmptyEnv("GH_TOKEN", "GITHUB_TOKEN")
 	info := ghLocalInfo{
-		HasEnvToken: env.hasAnyNonEmptyEnv("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"),
-		Hosts:       map[string]ghLocalHost{},
+		HasPublicEnvToken: hasPublic,
+		HasEnvToken:       hasPublic || env.hasAnyNonEmptyEnv("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"),
+		EnvHost:           env.envValue("GH_HOST"),
+		Hosts:             map[string]ghLocalHost{},
 	}
 
 	for _, path := range ghHostsCandidates(env) {
@@ -186,12 +279,12 @@ func appendUniqueUser(users []string, login string) []string {
 }
 
 func applyGHHostLine(info *ghLocalInfo, host, trimmed string, indent int, inUsersBlock bool) bool {
-	key, val, ok := strings.Cut(trimmed, ":")
+	key, rawVal, ok := strings.Cut(trimmed, ":")
 	if !ok {
 		return inUsersBlock
 	}
 	key = strings.Trim(strings.TrimSpace(key), `"'`)
-	val = strings.Trim(strings.TrimSpace(val), `"'`)
+	val := parseYAMLScalarValue(rawVal)
 	entry := info.Hosts[host]
 	nextInUsers := inUsersBlock
 	switch {
@@ -242,21 +335,41 @@ func ghOfflineConfigured(env localProbeEnv) (model.ConfiguredState, []string, []
 	return model.ConfiguredUnknown, warnings, nil
 }
 
+func ghOfflineEnvHost(info ghLocalInfo) string {
+	if !info.HasEnvToken {
+		return ""
+	}
+	if info.EnvHost != "" {
+		return info.EnvHost
+	}
+	if info.HasPublicEnvToken {
+		return "github.com"
+	}
+	return ""
+}
+
 func ghOfflineCurrent(env localProbeEnv) (map[string]string, []string, []string) {
 	info := inspectGHLocal(env)
 	warnings := []string{OfflineSkippedWarning}
 	if len(info.Hosts) == 0 {
-		if env.hasAnyNonEmptyEnv("GH_TOKEN", "GITHUB_TOKEN") {
-			return map[string]string{"hostname": "github.com"}, warnings, nil
+		if host := ghOfflineEnvHost(info); host != "" {
+			return map[string]string{"hostname": host}, warnings, nil
 		}
 		return nil, warnings, nil
 	}
 	host := pickPrimaryHostname(info.Hosts)
+	explicitHost := false
+	if info.EnvHost != "" {
+		if _, ok := info.Hosts[info.EnvHost]; ok {
+			host = info.EnvHost
+			explicitHost = true
+		}
+	}
 	cur := map[string]string{"hostname": host}
 	if user := info.Hosts[host].ActiveUser; user != "" {
 		cur["user"] = user
 	}
-	if len(info.Hosts) > 1 {
+	if len(info.Hosts) > 1 && !explicitHost {
 		warnings = append(warnings, "multiple gh hosts configured; showing "+host)
 	}
 	return cur, warnings, nil
@@ -273,9 +386,9 @@ func ghOfflineStatus(env localProbeEnv) (gh.Status, []string, []string) {
 	out := gh.Status{Hosts: []gh.Host{}}
 
 	if len(info.Hosts) == 0 {
-		if env.hasAnyNonEmptyEnv("GH_TOKEN", "GITHUB_TOKEN") {
+		if host := ghOfflineEnvHost(info); host != "" {
 			out.Hosts = append(out.Hosts, gh.Host{
-				Hostname: "github.com",
+				Hostname: host,
 				Accounts: []gh.Account{{
 					Active:      true,
 					State:       "unknown",
@@ -456,12 +569,12 @@ func parseGLabConfigFile(path string, info *glabLocalInfo) {
 }
 
 func applyGLabTopLevelLine(info *glabLocalInfo, trimmed string) bool {
-	key, val, ok := strings.Cut(trimmed, ":")
+	key, rawVal, ok := strings.Cut(trimmed, ":")
 	if !ok {
 		return false
 	}
 	key = strings.TrimSpace(key)
-	val = strings.Trim(strings.TrimSpace(val), `"'`)
+	val := parseYAMLScalarValue(rawVal)
 	if key == "host" && val != "" {
 		info.GlobalHost = val
 		return false
@@ -470,12 +583,12 @@ func applyGLabTopLevelLine(info *glabLocalInfo, trimmed string) bool {
 }
 
 func applyGLabHostField(info *glabLocalInfo, host, trimmed string) {
-	key, val, ok := strings.Cut(trimmed, ":")
+	key, rawVal, ok := strings.Cut(trimmed, ":")
 	if !ok {
 		return
 	}
 	key = strings.TrimSpace(key)
-	val = strings.Trim(strings.TrimSpace(val), `"'`)
+	val := parseYAMLScalarValue(rawVal)
 	entry := info.Hosts[host]
 	switch key {
 	case "user":
