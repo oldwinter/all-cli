@@ -1,7 +1,6 @@
 package docker
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -73,11 +72,7 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 func (a Adapter) ListContexts(ctx context.Context) ([]Context, []string, []string, error) {
 	res := a.runner.Run(ctx, "docker", "context", "ls", "--format", "{{json .}}")
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return nil, nil, []string{errMsg}, fmt.Errorf("docker context ls failed (exit=%d)", res.ExitCode)
+		return nil, nil, []string{execx.ErrMessage(res)}, fmt.Errorf("docker context ls failed (exit=%d)", res.ExitCode)
 	}
 	return parseContextLSJSONLines(res.Stdout)
 }
@@ -106,11 +101,7 @@ func (a Adapter) ListContainerImages(ctx context.Context, all bool) ([]Container
 
 	res := a.runner.Run(ctx, "docker", args...)
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return nil, nil, []string{errMsg}, fmt.Errorf("docker ps failed (exit=%d)", res.ExitCode)
+		return nil, nil, []string{execx.ErrMessage(res)}, fmt.Errorf("docker ps failed (exit=%d)", res.ExitCode)
 	}
 	return parsePSJSONLines(res.Stdout)
 }
@@ -178,13 +169,12 @@ func (a Adapter) BuildUpdatePlan(ctx context.Context, opts UpdatePlanOptions) ([
 }
 
 func (a Adapter) PullImage(ctx context.Context, image string) error {
+	if err := execx.ValidateRequiredArg("docker image", image); err != nil {
+		return err
+	}
 	res := a.runner.Run(ctx, "docker", "pull", image)
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return fmt.Errorf("docker pull %q failed (exit=%d): %s", image, res.ExitCode, errMsg)
+		return fmt.Errorf("docker pull %q failed (exit=%d): %s", image, res.ExitCode, execx.ErrMessage(res))
 	}
 	return nil
 }
@@ -201,9 +191,8 @@ func parseContextLSJSONLines(stdout string) ([]Context, []string, []string, erro
 	errs := []string{}
 	var out []Context
 
-	scanner := bufio.NewScanner(strings.NewReader(stdout))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for _, rawLine := range strings.Split(stdout, "\n") {
+		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
@@ -221,9 +210,6 @@ func parseContextLSJSONLines(stdout string) ([]Context, []string, []string, erro
 			Description: item.Description,
 		})
 	}
-	if err := scanner.Err(); err != nil {
-		return out, warnings, append(errs, err.Error()), err
-	}
 	return out, warnings, errs, nil
 }
 
@@ -239,9 +225,8 @@ func parsePSJSONLines(stdout string) ([]ContainerImage, []string, []string, erro
 	errs := []string{}
 	var out []ContainerImage
 
-	scanner := bufio.NewScanner(strings.NewReader(stdout))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for _, rawLine := range strings.Split(stdout, "\n") {
+		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
@@ -256,9 +241,6 @@ func parsePSJSONLines(stdout string) ([]ContainerImage, []string, []string, erro
 		}
 		out = append(out, ContainerImage(item))
 	}
-	if err := scanner.Err(); err != nil {
-		return out, warnings, append(errs, err.Error()), err
-	}
 	return out, warnings, errs, nil
 }
 
@@ -267,6 +249,8 @@ func normalizeImageRef(ref string) (string, string, bool) {
 	switch {
 	case ref == "":
 		return "", "empty image reference", false
+	case execx.ValidateArg("docker image", ref) != nil:
+		return "", "image reference must not start with '-' or contain control characters", false
 	case ref == "<none>" || strings.Contains(ref, "<none>"):
 		return "", "untagged image reference", false
 	case strings.ContainsAny(ref, " \t\r\n"):

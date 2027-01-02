@@ -70,21 +70,18 @@ func TestParseConfigViewCases(t *testing.T) {
 	}
 }
 
-func TestParseConfigViewScannerError(t *testing.T) {
+func TestParseConfigViewHandlesOverlongLines(t *testing.T) {
 	stdout := "apiAddress: https://kargo.example\nbearerToken: " + strings.Repeat("x", 70*1024) + "\ndefaultProject: demo\n"
 
-	cfg, _, errs, err := parseConfigView(stdout)
-	if err == nil {
-		t.Fatalf("expected error for overlong line")
+	cfg, warnings, errs, err := parseConfigView(stdout)
+	if err != nil {
+		t.Fatalf("unexpected error for overlong line: %v", err)
 	}
-	if len(errs) != 1 || errs[0] != err.Error() {
-		t.Fatalf("errs = %#v, want [%q]", errs, err.Error())
+	if len(warnings) != 0 || len(errs) != 0 {
+		t.Fatalf("warnings=%#v errs=%#v, want empty", warnings, errs)
 	}
-	if cfg.APIAddress != "https://kargo.example" {
-		t.Fatalf("expected values before the overlong line to be kept, got %#v", cfg)
-	}
-	if cfg.DefaultProject != "" {
-		t.Fatalf("expected parsing to stop at the overlong line, got %#v", cfg)
+	if cfg.APIAddress != "https://kargo.example" || cfg.DefaultProject != "demo" {
+		t.Fatalf("expected values before and after the overlong bearerToken to be parsed, got %#v", cfg)
 	}
 }
 

@@ -9,7 +9,7 @@ import (
 func buildCatalogWordsReport(query string, registry []tools.ToolDefinition) catalogReport {
 	report := buildCatalogReport("", registry)
 	words := strings.Fields(strings.ToLower(query))
-	matched := report.Tools[:0]
+	matched := make([]catalogTool, 0, len(report.Tools))
 	for _, tool := range report.Tools {
 		if catalogToolMatchesWords(tool, words) {
 			matched = append(matched, tool)

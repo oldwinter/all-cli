@@ -38,3 +38,20 @@ Each schema is self-contained, so `all-cli schema <name> > file.json` can be val
 - Shell-outs go through `internal/execx` with configured timeouts.
 - Never print or depend on plaintext tokens.
 - Commit subjects use `<type>: <summary>`; PRs show sample CLI output when output changes.
+
+## Enforced guardrails
+
+Every recurring defect class is enforced structurally by types, tests, or `just policy` (`internal/repopolicy/`):
+
+| Invariant | Enforcement |
+| --- | --- |
+| All external commands route through `internal/execx` | `just policy` (`no-raw-os-exec`) |
+| Parameterized adapter commands validate against flag injection | `just policy` (`cli-arg-validation`) + `execx.ValidateArg` |
+| Tool failures preserve causes and fatal exec errors (`exec.ErrNotFound`) | `just policy` (`no-raw-stderr-on-err`, `fatal-exec-err-not-found`) + `execx.IsFatalExecErr` |
+| Runnable Cobra commands declare `Args` explicitly | `just policy` (`cobra-explicit-args`) |
+| Machine-readable JSON emits `[]` instead of `null`, and snapshot diffs normalize nil/empty | `just policy` (`json-no-nil-slice-literal`, `no-deepequal-snapshot-diff`) |
+| In-memory line parsing and JSON presence checks avoid 64 KiB caps and string scraping | `just policy` (`no-scanner-on-string`, `no-naive-json-presence-check`, `no-lossy-float-to-uint`) + `execx.HasJSONValue` |
+| Tables align on display width (CJK-safe) | `just policy` (`no-raw-tabwriter`) + `internal/output.NewTabWriter` |
+| Remote telemetry sends closed-vocabulary `ErrorClass` only and drains HTTP bodies | Compile-time `telemetry.ErrorClass` + `just policy` (`telemetry-no-raw-error-send`, `telemetry-body-drain`) |
+| Stateless registry closures, non-aliasing slice filters, and safe test env isolation | `just policy` (`registry-stateless-closures`, `no-inplace-param-reslice`, `test-no-raw-os-setenv`) + `just test-race` |
+| Cross-platform paths (`os.DevNull`, `path.*` for URLs) and CI gate integrity | `just policy` (`no-hardcoded-devnull`, `no-filepath-on-url-path`, `merge-conflict-marker`, `ci-no-continue-on-error`, `coverage-coverpkg`) |

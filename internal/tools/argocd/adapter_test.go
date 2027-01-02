@@ -156,17 +156,20 @@ func TestParseContextTable_WarningNamesLine(t *testing.T) {
 	}
 }
 
-func TestParseContextTable_ScannerError(t *testing.T) {
-	stdout := "ok https://ok.example\n" + strings.Repeat("x", 70*1024) + "\n"
-	contexts, _, errs, err := parseContextTable(stdout)
-	if err == nil {
-		t.Fatalf("expected scanner error for overlong line")
+func TestParseContextTable_HandlesOverlongLines(t *testing.T) {
+	stdout := "ok https://ok.example\n" + strings.Repeat("x", 70*1024) + "\n* after https://after.example\n"
+	contexts, warnings, errs, err := parseContextTable(stdout)
+	if err != nil {
+		t.Fatalf("unexpected error for overlong line: %v", err)
 	}
-	if len(errs) != 1 || errs[0] != err.Error() {
-		t.Fatalf("errs = %#v, want [%q]", errs, err.Error())
+	if len(errs) != 0 {
+		t.Fatalf("errs = %#v, want empty", errs)
 	}
-	if len(contexts) != 1 || contexts[0].Name != "ok" {
-		t.Fatalf("expected rows before the error to be kept, got %#v", contexts)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "line 2") {
+		t.Fatalf("warnings = %#v, want warning for malformed line 2", warnings)
+	}
+	if len(contexts) != 2 || contexts[0].Name != "ok" || contexts[1].Name != "after" || !contexts[1].IsCurrent {
+		t.Fatalf("expected rows before and after the overlong line to be parsed, got %#v", contexts)
 	}
 }
 

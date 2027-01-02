@@ -48,3 +48,30 @@ func TestToolSummaryMetadataMarshalsToJSON(t *testing.T) {
 		t.Fatalf("expected purpose in json, got %s", text)
 	}
 }
+
+func TestToolSummaryNeedsAttention(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		tool ToolSummary
+		want bool
+	}{
+		{name: "not installed", tool: ToolSummary{Installed: false, ConfiguredState: ConfiguredUnknown}, want: true},
+		{name: "unconfigured", tool: ToolSummary{Installed: true, ConfiguredState: ConfiguredNo}, want: true},
+		{name: "with error", tool: ToolSummary{Installed: true, ConfiguredState: ConfiguredYes, Errors: []string{"boom"}}, want: true},
+		{name: "healthy", tool: ToolSummary{Installed: true, ConfiguredState: ConfiguredYes}, want: false},
+		{name: "offline skip only on configured tool", tool: ToolSummary{Installed: true, ConfiguredState: ConfiguredYes, Warnings: []string{OfflineSkippedWarning}}, want: false},
+		{name: "offline skip on unknown tool", tool: ToolSummary{Installed: true, ConfiguredState: ConfiguredUnknown, Warnings: []string{OfflineSkippedWarning}}, want: true},
+		{name: "other warning", tool: ToolSummary{Installed: true, ConfiguredState: ConfiguredYes, Warnings: []string{"multi host"}}, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.tool.NeedsAttention(); got != tt.want {
+				t.Fatalf("NeedsAttention() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

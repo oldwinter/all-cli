@@ -1,11 +1,63 @@
 package execx
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 )
+
+// IsFatalExecErr reports whether err is a context/process execution failure
+// (timeout, cancellation, or missing binary) that must never be collapsed into
+// a soft "logged out" or "unconfigured" state.
+func IsFatalExecErr(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, exec.ErrNotFound)
+}
+
+// HasJSONValue decodes a raw JSON field and reports whether it contains a
+// non-empty, non-null, non-false, non-zero indicator without retaining any
+// secret string values.
+func HasJSONValue(data []byte) (bool, error) {
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		return false, err
+	}
+	return jsonValuePresent(v), nil
+}
+
+func jsonValuePresent(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return strings.TrimSpace(x) != ""
+	case float64:
+		return x != 0
+	case []any:
+		for _, elem := range x {
+			if jsonValuePresent(elem) {
+				return true
+			}
+		}
+		return false
+	case map[string]any:
+		for _, elem := range x {
+			if jsonValuePresent(elem) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
 
 // ErrMessage extracts a human-readable error string from a CmdResult.
 // It prefers trimmed Stderr, then falls back to Err.Error().
@@ -35,15 +87,6 @@ func FirstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
-}
-
-// AbbreviateHome replaces the current user's home directory prefix in path with "~".
-func AbbreviateHome(path string) string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return path
-	}
-	return AbbreviateHomeDir(path, home)
 }
 
 // AbbreviateHomeDir replaces a leading home directory prefix in path with "~".

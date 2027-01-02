@@ -3,7 +3,6 @@ package railway
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -65,13 +64,13 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 func (a Adapter) Whoami(ctx context.Context) (Whoami, []string, []string, error) {
 	res := a.runner.Run(ctx, "railway", "whoami", "--json")
 	if res.Err != nil {
-		if errors.Is(res.Err, context.DeadlineExceeded) || errors.Is(res.Err, context.Canceled) {
+		if execx.IsFatalExecErr(res.Err) {
 			return Whoami{}, nil, nil, res.Err
 		}
-		if isAuthFailure(stdoutOrStderr(res)) {
+		if isAuthFailure(execx.StdoutOrStderr(res)) {
 			return Whoami{}, nil, nil, nil
 		}
-		errMsg := strings.TrimSpace(stdoutOrStderr(res))
+		errMsg := strings.TrimSpace(execx.StdoutOrStderr(res))
 		if errMsg == "" {
 			errMsg = res.Err.Error()
 		}
@@ -83,13 +82,6 @@ func (a Adapter) Whoami(ctx context.Context) (Whoami, []string, []string, error)
 		return Whoami{}, nil, nil, fmt.Errorf("failed to parse railway whoami JSON: %w", err)
 	}
 	return who, nil, nil, nil
-}
-
-func stdoutOrStderr(res execx.CmdResult) string {
-	if strings.TrimSpace(res.Stdout) != "" {
-		return res.Stdout
-	}
-	return res.Stderr
 }
 
 func isAuthFailure(text string) bool {

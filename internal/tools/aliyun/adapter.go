@@ -1,7 +1,6 @@
 package aliyun
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -101,11 +100,7 @@ func profileCurrentMap(cur *Profile) map[string]string {
 func (a Adapter) ListProfiles(ctx context.Context) ([]Profile, []string, []string, error) {
 	res := a.runner.Run(ctx, "aliyun", "configure", "list")
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return nil, nil, []string{errMsg}, fmt.Errorf("aliyun configure list failed (exit=%d)", res.ExitCode)
+		return nil, nil, []string{execx.ErrMessage(res)}, fmt.Errorf("aliyun configure list failed (exit=%d)", res.ExitCode)
 	}
 	return parseConfigureList(res.Stdout)
 }
@@ -115,9 +110,8 @@ func parseConfigureList(stdout string) ([]Profile, []string, []string, error) {
 	warnings := []string{}
 	errs := []string{}
 
-	scanner := bufio.NewScanner(strings.NewReader(stdout))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for _, rawLine := range strings.Split(stdout, "\n") {
+		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
@@ -150,10 +144,6 @@ func parseConfigureList(stdout string) ([]Profile, []string, []string, error) {
 			Region:    cols[3],
 			Language:  cols[4],
 		})
-	}
-	if err := scanner.Err(); err != nil {
-		errs = append(errs, err.Error())
-		return out, warnings, errs, err
 	}
 	return out, warnings, errs, nil
 }

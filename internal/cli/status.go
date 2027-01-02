@@ -175,7 +175,7 @@ func printStatusReport(
 		report.Diagnostics = diagnostics
 		return output.PrintJSON(cmd.OutOrStdout(), report)
 	case ids:
-		return printStatusIDs(cmd, report.Tools)
+		return printToolIDs(cmd, report.Tools)
 	case summaryOnly:
 		output.PrintStatusSummary(cmd.OutOrStdout(), report)
 		return nil
@@ -188,7 +188,7 @@ func printStatusReport(
 	}
 }
 
-func printStatusIDs(cmd *cobra.Command, toolsList []model.ToolSummary) error {
+func printToolIDs(cmd *cobra.Command, toolsList []model.ToolSummary) error {
 	for _, tool := range toolsList {
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), tool.ID); err != nil {
 			return err
@@ -232,37 +232,8 @@ func statusToolsNeedAttention(toolsList []model.ToolSummary) bool {
 	return false
 }
 
-// toolNeedsAttention mirrors the --quiet filter: anything not installed,
-// unconfigured, or carrying warnings/errors.
-//
-// In --offline mode, a locally configured tool (configured_state=yes) whose
-// only warning is the informational offline-skip notice is not treated as
-// needing attention, so `--offline --healthy-only` and `--offline --exit-code`
-// stay usable while JSON output still retains the warning for transparency.
 func toolNeedsAttention(tool model.ToolSummary) bool {
-	if !tool.Installed {
-		return true
-	}
-	if tool.ConfiguredState == model.ConfiguredNo {
-		return true
-	}
-	if len(tool.Errors) > 0 {
-		return true
-	}
-	if len(tool.Warnings) == 0 {
-		return false
-	}
-	if tool.ConfiguredState == model.ConfiguredYes && model.IsOnlyOfflineSkippedWarning(tool.Warnings) {
-		return false
-	}
-	return true
-}
-
-// buildStatusReportWithTimeoutSettings evaluates the registry with the user's
-// full --timeout intent, so an explicit flag stays authoritative for tools that
-// declare their own default timeout.
-func buildStatusReportWithTimeoutSettings(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, toolsFilter string) (model.StatusReport, error) {
-	return buildStatusReportWithOptions(ctx, runner, timeouts, tools.EvalOptions{}, toolsFilter)
+	return tool.NeedsAttention()
 }
 
 func buildStatusReportWithOptions(ctx context.Context, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, toolsFilter string) (model.StatusReport, error) {
@@ -273,14 +244,6 @@ func buildStatusReportWithOptions(ctx context.Context, runner execx.Runner, time
 	report := evaluateStatusRegistry(ctx, reg, runner, timeouts, evalOpts, nil)
 	sortToolSummaries(report.Tools, statusSortTool)
 	return report, nil
-}
-
-// buildStatusReport is the Duration-only form of
-// buildStatusReportWithTimeoutSettings. A bare Duration carries no knowledge of
-// whether the user passed --timeout, so it is treated as a default: tool
-// definitions may still substitute their own value.
-func buildStatusReport(ctx context.Context, runner execx.Runner, defaultTimeout time.Duration, toolsFilter string) (model.StatusReport, error) {
-	return buildStatusReportWithTimeoutSettings(ctx, runner, timeoutSetting{Value: defaultTimeout}, toolsFilter)
 }
 
 func registryForToolsFilter(toolsFilter string) ([]tools.ToolDefinition, error) {

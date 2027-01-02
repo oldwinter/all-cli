@@ -381,3 +381,42 @@ func TestOnlineUnauthorizedOverridesLocalCredentials(t *testing.T) {
 		t.Fatalf("Current() = %#v, want nil when online whoami is Unauthorized", cur)
 	}
 }
+
+func TestAdapterJSONConfigRejectsEmptyAndFalsySecretPlaceholders(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "boolean false", raw: `{"api_key": false}`},
+		{name: "whitespace string", raw: `{"api_key": "   "}`},
+		{name: "empty object", raw: `{"api_key": {}}`},
+		{name: "empty array", raw: `{"api_key": []}`},
+		{name: "zero number", raw: `{"api_key": 0}`},
+		{name: "nested blank object", raw: `{"token": {"value": ""}}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			cfgPath := filepath.Join(dir, "config.json")
+			if err := os.WriteFile(cfgPath, []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a := Adapter{
+				runner:           &fakeRunner{},
+				configCandidates: func() ([]string, error) { return []string{cfgPath}, nil },
+				lookupEnv:        func(string) (string, bool) { return "", false },
+			}
+			local := a.InspectLocal()
+			if local.HasFileCredentials {
+				t.Fatalf("InspectLocal(%s) HasFileCredentials = true, want false", tc.raw)
+			}
+			if got := a.CredentialStorage(); got != model.CredentialStorageUnknown {
+				t.Fatalf("CredentialStorage(%s) = %q, want unknown", tc.raw, got)
+			}
+		})
+	}
+}

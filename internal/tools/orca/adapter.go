@@ -4,7 +4,6 @@ package orca
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -144,7 +143,7 @@ func (a Adapter) CredentialStorage() model.CredentialStorageKind {
 // Status runs `orca status --json --environment local` via runner.
 func (a Adapter) Status(ctx context.Context) (Info, []string, []string, error) {
 	res := a.runner.Run(ctx, "orca", "status", "--json", "--environment", "local")
-	if errors.Is(res.Err, context.DeadlineExceeded) || errors.Is(res.Err, context.Canceled) {
+	if execx.IsFatalExecErr(res.Err) {
 		return Info{}, nil, []string{execx.ErrMessage(res)}, res.Err
 	}
 

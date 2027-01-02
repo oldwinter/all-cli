@@ -5,7 +5,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -166,7 +165,7 @@ func (a Adapter) CredentialStorage() model.CredentialStorageKind {
 func (a Adapter) Status(ctx context.Context) (Identity, []string, []string, error) {
 	local := a.InspectLocal()
 	res := a.runner.Run(ctx, "linear", "auth", "whoami")
-	if isContextError(res.Err) {
+	if execx.IsFatalExecErr(res.Err) {
 		return Identity{}, nil, []string{execx.ErrMessage(res)}, res.Err
 	}
 
@@ -249,8 +248,12 @@ func (a Adapter) InspectLocal() LocalState {
 type presentFlag bool
 
 func (p *presentFlag) UnmarshalJSON(data []byte) error {
-	trimmed := strings.TrimSpace(string(data))
-	*p = len(trimmed) > 0 && trimmed != "null" && trimmed != `""`
+	present, err := execx.HasJSONValue(data)
+	if err != nil {
+		*p = false
+		return err
+	}
+	*p = presentFlag(present)
 	return nil
 }
 
@@ -581,10 +584,6 @@ func identityMap(id Identity) map[string]string {
 
 func localMetadataMap(local LocalState) map[string]string {
 	return identityMap(identityFromLocal(local))
-}
-
-func isContextError(err error) bool {
-	return err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled))
 }
 
 func isUnauthenticatedText(text string) bool {

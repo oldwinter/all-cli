@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -15,6 +16,31 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrorClass is a closed-vocabulary error classification safe for remote
+// telemetry sinks. Typing Sentry exception values as ErrorClass ensures raw
+// error strings cannot be passed to remote events by accident.
+type ErrorClass string
+
+const (
+	ErrorClassNone             ErrorClass = "none"
+	ErrorClassTimeout          ErrorClass = "timeout"
+	ErrorClassCanceled         ErrorClass = "canceled"
+	ErrorClassExitNonzero      ErrorClass = "exit_nonzero"
+	ErrorClassNotFound         ErrorClass = "not_found"
+	ErrorClassPermissionDenied ErrorClass = "permission_denied"
+	ErrorClassInvalidUsage     ErrorClass = "invalid_usage"
+	ErrorClassInvalidSnapshot  ErrorClass = "invalid_snapshot"
+	ErrorClassNetwork          ErrorClass = "network"
+	ErrorClassCommandFailed    ErrorClass = "command_failed"
+	ErrorClassGeneric          ErrorClass = "error"
+)
+
+type sentryExceptionValue struct {
+	Type       string         `json:"type"`
+	Value      ErrorClass     `json:"value"`
+	Stacktrace map[string]any `json:"stacktrace"`
+}
 
 type sentrySink struct {
 	dsn         string
@@ -79,14 +105,13 @@ func (s *sentrySink) capture(ctx context.Context, span Span, command string, com
 			}},
 		},
 		"exception": map[string]any{
-			"values": []map[string]any{{
-				"type": "CommandError",
-				// Only a closed-vocabulary classification is sent. The raw
-				// error text is never transmitted because adapters embed user
-				// context names, namespaces, hostnames, and file paths in it;
-				// the full message stays in the local structured log instead.
-				"value": errorClass(commandErr),
-				"stacktrace": map[string]any{
+			"values": []sentryExceptionValue{{
+				Type: "CommandError",
+				// Only a closed-vocabulary ErrorClass is sent. Raw error text
+				// is never transmitted because adapters embed user context
+				// names, namespaces, hostnames, and file paths in it.
+				Value: errorClass(commandErr),
+				Stacktrace: map[string]any{
 					"frames": captureStackFrames(),
 				},
 			}},
@@ -120,31 +145,31 @@ func (s *sentrySink) capture(ctx context.Context, span Span, command string, com
 	req.Header.Set("X-Sentry-Auth", "Sentry sentry_version=7, sentry_key="+s.publicKey+", sentry_client=all-cli/1")
 	response, err := s.client.Do(req)
 	if err == nil {
-		response.Body.Close()
+		_, _ = io.Copy(io.Discard, response.Body)
+		_ = response.Body.Close()
 	}
 }
 
-// errorClass reduces an error to a closed-vocabulary category that is safe to
-// transmit. It intentionally carries no user data: no tool output, no context
-// names, no paths, no hostnames, no credentials.
+// errorClass reduces an error to a closed-vocabulary ErrorClass that is safe
+// to transmit. It intentionally carries no user data: no tool output, no
+// context names, no paths, no hostnames, no credentials.
 //
 // This is the enforcement point for the privacy contract in
-// docs/observability.md. The full error text is still available locally through
-// ALL_CLI_LOG_PATH, so operators keep diagnosability without the leak.
-func errorClass(err error) string {
+// docs/observability.md.
+func errorClass(err error) ErrorClass {
 	if err == nil {
-		return "none"
+		return ErrorClassNone
 	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
+		return ErrorClassTimeout
 	case errors.Is(err, context.Canceled):
-		return "canceled"
+		return ErrorClassCanceled
 	}
 
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return "exit_nonzero"
+		return ErrorClassExitNonzero
 	}
 
 	message := strings.ToLower(err.Error())
@@ -152,24 +177,24 @@ func errorClass(err error) string {
 	case strings.Contains(message, "not found"),
 		strings.Contains(message, "executable file not found"),
 		strings.Contains(message, "no such file"):
-		return "not_found"
+		return ErrorClassNotFound
 	case strings.Contains(message, "permission denied"):
-		return "permission_denied"
+		return ErrorClassPermissionDenied
 	case strings.Contains(message, "unknown flag"),
 		strings.Contains(message, "unknown command"),
 		strings.Contains(message, "invalid argument"):
-		return "invalid_usage"
+		return ErrorClassInvalidUsage
 	case strings.Contains(message, "missing schema_version"),
 		strings.Contains(message, "parse snapshot"):
-		return "invalid_snapshot"
+		return ErrorClassInvalidSnapshot
 	case strings.Contains(message, "connection refused"),
 		strings.Contains(message, "no such host"),
 		strings.Contains(message, "timeout"):
-		return "network"
+		return ErrorClassNetwork
 	case strings.Contains(message, "failed"):
-		return "command_failed"
+		return ErrorClassCommandFailed
 	default:
-		return "error"
+		return ErrorClassGeneric
 	}
 }
 

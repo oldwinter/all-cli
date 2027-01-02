@@ -3,9 +3,7 @@ package wrangler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
@@ -66,7 +64,7 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 func (a Adapter) Whoami(ctx context.Context) (Whoami, []string, []string, error) {
 	res := a.runner.Run(ctx, "wrangler", "whoami", "--json")
 	if res.Err != nil {
-		if isFatalWhoamiErr(res.Err) {
+		if execx.IsFatalExecErr(res.Err) {
 			return Whoami{}, nil, nil, res.Err
 		}
 		return a.whoamiFromText(ctx)
@@ -82,7 +80,7 @@ func (a Adapter) Whoami(ctx context.Context) (Whoami, []string, []string, error)
 func (a Adapter) whoamiFromText(ctx context.Context) (Whoami, []string, []string, error) {
 	res := a.runner.Run(ctx, "wrangler", "whoami")
 	if res.Err != nil {
-		if isFatalWhoamiErr(res.Err) {
+		if execx.IsFatalExecErr(res.Err) {
 			return Whoami{}, nil, nil, res.Err
 		}
 		// wrangler ran, but whoami failed: treat as not logged in
@@ -143,10 +141,4 @@ func yesNo(b bool) string {
 		return "yes"
 	}
 	return "no"
-}
-
-func isFatalWhoamiErr(err error) bool {
-	return errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, context.Canceled) ||
-		errors.Is(err, exec.ErrNotFound)
 }

@@ -3,7 +3,6 @@ package netlify
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -57,13 +56,13 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 func (a Adapter) CurrentUser(ctx context.Context) (CurrentUser, []string, []string, error) {
 	res := a.runner.Run(ctx, "netlify", "api", "getCurrentUser")
 	if res.Err != nil {
-		if errors.Is(res.Err, context.DeadlineExceeded) || errors.Is(res.Err, context.Canceled) {
+		if execx.IsFatalExecErr(res.Err) {
 			return CurrentUser{}, nil, nil, res.Err
 		}
-		if isAuthFailure(stdoutOrStderr(res)) {
+		if isAuthFailure(execx.StdoutOrStderr(res)) {
 			return CurrentUser{}, nil, nil, nil
 		}
-		errMsg := strings.TrimSpace(stdoutOrStderr(res))
+		errMsg := strings.TrimSpace(execx.StdoutOrStderr(res))
 		if errMsg == "" {
 			errMsg = res.Err.Error()
 		}
@@ -75,13 +74,6 @@ func (a Adapter) CurrentUser(ctx context.Context) (CurrentUser, []string, []stri
 		return CurrentUser{}, nil, nil, fmt.Errorf("failed to parse netlify current user JSON: %w", err)
 	}
 	return user, nil, nil, nil
-}
-
-func stdoutOrStderr(res execx.CmdResult) string {
-	if strings.TrimSpace(res.Stdout) != "" {
-		return res.Stdout
-	}
-	return res.Stderr
 }
 
 func isAuthFailure(text string) bool {

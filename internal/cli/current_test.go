@@ -559,3 +559,15 @@ func TestRootRegistersCurrentAsPrimaryCommand(t *testing.T) {
 		t.Fatalf("unexpected current command registration: name=%q group=%q", current.Name(), current.GroupID)
 	}
 }
+
+func TestCurrentCommandRejectsMutuallyExclusiveIDsAndSummaryOnly(t *testing.T) {
+	t.Parallel()
+
+	_, _, err := executeTestCommand(t, NewRootCommand(), "current", "--ids", "--summary-only")
+	if err == nil {
+		t.Fatal("expected mutual-exclusion error for current --ids --summary-only")
+	}
+	if !strings.Contains(err.Error(), "ids") || !strings.Contains(err.Error(), "summary-only") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

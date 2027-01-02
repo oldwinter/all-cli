@@ -1,7 +1,6 @@
 package mise
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"strings"
@@ -20,11 +19,7 @@ func New(runner execx.Runner) Adapter {
 func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []string, error) {
 	res := a.runner.Run(ctx, "mise", "current")
 	if res.Err != nil {
-		errMsg := strings.TrimSpace(res.Stderr)
-		if errMsg == "" {
-			errMsg = res.Err.Error()
-		}
-		return nil, nil, []string{errMsg}, fmt.Errorf("mise current failed (exit=%d)", res.ExitCode)
+		return nil, nil, []string{execx.ErrMessage(res)}, fmt.Errorf("mise current failed (exit=%d)", res.ExitCode)
 	}
 	return parseMiseCurrent(res.Stdout)
 }
@@ -34,9 +29,8 @@ func parseMiseCurrent(stdout string) (map[string]string, []string, []string, err
 	warnings := []string{}
 	errs := []string{}
 
-	scanner := bufio.NewScanner(strings.NewReader(stdout))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for _, rawLine := range strings.Split(stdout, "\n") {
+		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
@@ -51,10 +45,6 @@ func parseMiseCurrent(stdout string) (map[string]string, []string, []string, err
 			continue
 		}
 		out[tool] = version
-	}
-	if err := scanner.Err(); err != nil {
-		errs = append(errs, err.Error())
-		return out, warnings, errs, err
 	}
 	return out, warnings, errs, nil
 }

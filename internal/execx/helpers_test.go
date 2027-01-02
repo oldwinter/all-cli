@@ -1,7 +1,10 @@
 package execx
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"os/exec"
 	"testing"
 )
 
@@ -108,5 +111,69 @@ func TestValidateArgAndRequiredArg(t *testing.T) {
 	}
 	if err := ValidateRequiredArg("host", "   "); err == nil {
 		t.Fatal("ValidateRequiredArg blank should fail")
+	}
+}
+
+func TestIsFatalExecErr(t *testing.T) {
+	t.Parallel()
+
+	if IsFatalExecErr(nil) {
+		t.Fatal("nil must not be fatal")
+	}
+	if IsFatalExecErr(errors.New("exit status 1")) {
+		t.Fatal("ordinary exit error must not be fatal")
+	}
+	for _, err := range []error{
+		context.DeadlineExceeded,
+		context.Canceled,
+		exec.ErrNotFound,
+		fmt.Errorf("wrapped: %w", exec.ErrNotFound),
+	} {
+		if !IsFatalExecErr(err) {
+			t.Errorf("IsFatalExecErr(%v) = false, want true", err)
+		}
+	}
+}
+
+func TestHasJSONValue(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		raw     string
+		want    bool
+		wantErr bool
+	}{
+		{raw: `null`, want: false},
+		{raw: `false`, want: false},
+		{raw: `true`, want: true},
+		{raw: `""`, want: false},
+		{raw: `"   "`, want: false},
+		{raw: `"tok"`, want: true},
+		{raw: `0`, want: false},
+		{raw: `1`, want: true},
+		{raw: `[]`, want: false},
+		{raw: `[null, "", false, 0]`, want: false},
+		{raw: `["", "ok"]`, want: true},
+		{raw: `{}`, want: false},
+		{raw: `{"auth": ""}`, want: false},
+		{raw: `{"auth": "ok"}`, want: true},
+		{raw: `{bad`, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		got, err := HasJSONValue([]byte(tt.raw))
+		if tt.wantErr {
+			if err == nil {
+				t.Errorf("HasJSONValue(%s) error = nil, want error", tt.raw)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("HasJSONValue(%s) unexpected error: %v", tt.raw, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("HasJSONValue(%s) = %v, want %v", tt.raw, got, tt.want)
+		}
 	}
 }
