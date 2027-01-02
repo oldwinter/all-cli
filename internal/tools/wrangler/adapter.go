@@ -67,6 +67,10 @@ func (a Adapter) Whoami(ctx context.Context) (Whoami, []string, []string, error)
 		if execx.IsFatalExecErr(res.Err) {
 			return Whoami{}, nil, nil, res.Err
 		}
+		combined := res.Stdout + "\n" + res.Stderr
+		if !looksLikeUnsupportedJSONFlag(combined) && isUnauthenticatedText(combined) {
+			return Whoami{LoggedIn: false}, nil, nil, nil
+		}
 		return a.whoamiFromText(ctx)
 	}
 
@@ -75,6 +79,21 @@ func (a Adapter) Whoami(ctx context.Context) (Whoami, []string, []string, error)
 	}
 
 	return a.whoamiFromText(ctx)
+}
+
+func looksLikeUnsupportedJSONFlag(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.Contains(lower, "unknown option") ||
+		strings.Contains(lower, "unknown argument") ||
+		strings.Contains(lower, "unknown flag")
+}
+
+func isUnauthenticatedText(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.Contains(lower, "not logged in") ||
+		strings.Contains(lower, "not authenticated") ||
+		strings.Contains(lower, "run `wrangler login`") ||
+		strings.Contains(lower, "wrangler login")
 }
 
 func (a Adapter) whoamiFromText(ctx context.Context) (Whoami, []string, []string, error) {
@@ -101,6 +120,9 @@ func parseWhoamiJSON(stdout string) (Whoami, bool) {
 	stdout = strings.TrimSpace(stdout)
 	if stdout == "" {
 		return Whoami{}, false
+	}
+	if start, end := strings.IndexByte(stdout, '{'), strings.LastIndexByte(stdout, '}'); start >= 0 && end > start {
+		stdout = stdout[start : end+1]
 	}
 
 	var payload whoamiJSON

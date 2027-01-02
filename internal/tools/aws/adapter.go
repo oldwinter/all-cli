@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/oldwinter/all-cli/internal/execx"
 )
@@ -55,22 +56,43 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 	errs := []string{}
 
 	region := execx.FirstNonEmpty(os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION"))
+	format := strings.TrimSpace(os.Getenv("AWS_DEFAULT_OUTPUT"))
+
+	var (
+		rVal, fVal   string
+		rWarn, fWarn []string
+		rErrs, fErrs []string
+		wg           sync.WaitGroup
+	)
 	if region == "" {
-		r, w, e, _ := a.configureGet(ctx, profile, "region", false)
-		warnings = append(warnings, w...)
-		errs = append(errs, e...)
-		region = strings.TrimSpace(r)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rVal, rWarn, rErrs, _ = a.configureGet(ctx, profile, "region", false)
+		}()
+	}
+	if format == "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fVal, fWarn, fErrs, _ = a.configureGet(ctx, profile, "output", true)
+		}()
+	}
+	wg.Wait()
+
+	if region == "" {
+		warnings = append(warnings, rWarn...)
+		errs = append(errs, rErrs...)
+		region = strings.TrimSpace(rVal)
 	}
 	if region != "" {
 		out["region"] = region
 	}
 
-	format := strings.TrimSpace(os.Getenv("AWS_DEFAULT_OUTPUT"))
 	if format == "" {
-		f, w, e, _ := a.configureGet(ctx, profile, "output", true)
-		warnings = append(warnings, w...)
-		errs = append(errs, e...)
-		format = strings.TrimSpace(f)
+		warnings = append(warnings, fWarn...)
+		errs = append(errs, fErrs...)
+		format = strings.TrimSpace(fVal)
 	}
 	if format != "" {
 		out["output"] = format

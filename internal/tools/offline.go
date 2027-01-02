@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -17,10 +18,13 @@ import (
 // OfflineSkippedWarning is attached when --offline skips network verification.
 const OfflineSkippedWarning = model.OfflineSkippedWarning
 
+const maxConfigScanLineBytes = 1 << 20
+
 type localProbeEnv struct {
 	lookupEnv     func(string) (string, bool)
 	userConfigDir func() (string, error)
 	userHomeDir   func() (string, error)
+	scope         *evalScope
 }
 
 func defaultLocalProbeEnv() localProbeEnv {
@@ -29,6 +33,12 @@ func defaultLocalProbeEnv() localProbeEnv {
 		userConfigDir: os.UserConfigDir,
 		userHomeDir:   os.UserHomeDir,
 	}
+}
+
+func localProbeEnvFor(ctx context.Context) localProbeEnv {
+	env := defaultLocalProbeEnv()
+	env.scope = evalScopeFromContext(ctx)
+	return env
 }
 
 func (e localProbeEnv) hasAnyNonEmptyEnv(keys ...string) bool {
@@ -147,6 +157,12 @@ type ghLocalInfo struct {
 }
 
 func inspectGHLocal(env localProbeEnv) ghLocalInfo {
+	return scopeMemo(env.scope, "gh-local", func() ghLocalInfo {
+		return inspectGHLocalUncached(env)
+	})
+}
+
+func inspectGHLocalUncached(env localProbeEnv) ghLocalInfo {
 	hasPublic := env.hasAnyNonEmptyEnv("GH_TOKEN", "GITHUB_TOKEN")
 	info := ghLocalInfo{
 		HasPublicEnvToken: hasPublic,
@@ -205,6 +221,7 @@ func parseGHHostsFile(path string, info *ghLocalInfo) {
 	var currentHost string
 	inUsersBlock := false
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 4096), maxConfigScanLineBytes)
 	for scanner.Scan() {
 		raw := strings.TrimRight(scanner.Text(), "\r")
 		trimmed := strings.TrimSpace(raw)
@@ -449,6 +466,12 @@ type glabHostEntry struct {
 }
 
 func inspectGLabLocal(env localProbeEnv) glabLocalInfo {
+	return scopeMemo(env.scope, "glab-local", func() glabLocalInfo {
+		return inspectGLabLocalUncached(env)
+	})
+}
+
+func inspectGLabLocalUncached(env localProbeEnv) glabLocalInfo {
 	info := glabLocalInfo{
 		HasEnvToken: env.hasAnyNonEmptyEnv("GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"),
 		EnvHost:     env.envValue("GITLAB_HOST"),
@@ -505,6 +528,7 @@ func parseGLabConfigFile(path string, info *glabLocalInfo) {
 	var currentHost string
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 4096), maxConfigScanLineBytes)
 	for scanner.Scan() {
 		raw := strings.TrimRight(scanner.Text(), "\r")
 		trimmed := strings.TrimSpace(raw)
@@ -672,6 +696,12 @@ type wranglerLocalInfo struct {
 }
 
 func inspectWranglerLocal(env localProbeEnv) wranglerLocalInfo {
+	return scopeMemo(env.scope, "wrangler-local", func() wranglerLocalInfo {
+		return inspectWranglerLocalUncached(env)
+	})
+}
+
+func inspectWranglerLocalUncached(env localProbeEnv) wranglerLocalInfo {
 	hasEnv := env.hasAnyNonEmptyEnv("CLOUDFLARE_API_TOKEN") ||
 		(env.hasAnyNonEmptyEnv("CLOUDFLARE_API_KEY") && env.hasAnyNonEmptyEnv("CLOUDFLARE_EMAIL"))
 	info := wranglerLocalInfo{
@@ -747,6 +777,12 @@ type vercelLocalInfo struct {
 }
 
 func inspectVercelLocal(env localProbeEnv) vercelLocalInfo {
+	return scopeMemo(env.scope, "vercel-local", func() vercelLocalInfo {
+		return inspectVercelLocalUncached(env)
+	})
+}
+
+func inspectVercelLocalUncached(env localProbeEnv) vercelLocalInfo {
 	info := vercelLocalInfo{
 		HasEnvToken: env.hasAnyNonEmptyEnv("VERCEL_TOKEN"),
 	}
@@ -864,6 +900,12 @@ type railwayLocalInfo struct {
 }
 
 func inspectRailwayLocal(env localProbeEnv) railwayLocalInfo {
+	return scopeMemo(env.scope, "railway-local", func() railwayLocalInfo {
+		return inspectRailwayLocalUncached(env)
+	})
+}
+
+func inspectRailwayLocalUncached(env localProbeEnv) railwayLocalInfo {
 	info := railwayLocalInfo{
 		HasEnvToken: env.hasAnyNonEmptyEnv("RAILWAY_TOKEN", "RAILWAY_API_TOKEN"),
 	}
@@ -948,6 +990,12 @@ type netlifyLocalInfo struct {
 }
 
 func inspectNetlifyLocal(env localProbeEnv) netlifyLocalInfo {
+	return scopeMemo(env.scope, "netlify-local", func() netlifyLocalInfo {
+		return inspectNetlifyLocalUncached(env)
+	})
+}
+
+func inspectNetlifyLocalUncached(env localProbeEnv) netlifyLocalInfo {
 	info := netlifyLocalInfo{
 		HasEnvToken: env.hasAnyNonEmptyEnv("NETLIFY_AUTH_TOKEN"),
 	}

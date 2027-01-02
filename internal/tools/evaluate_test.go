@@ -128,3 +128,19 @@ func TestEvalScopeDoesNotCollideDistinctArgBoundaries(t *testing.T) {
 		t.Fatalf("calls = %d, want 2 distinct invocations", calls)
 	}
 }
+
+func TestContextScopeAndBatchNilSafety(t *testing.T) {
+	t.Parallel()
+
+	var nilCtx context.Context
+	if evalScopeFromContext(nilCtx) != nil {
+		t.Fatal("evalScopeFromContext(nil) must be nil")
+	}
+	if s, lp := batchFromContext(nilCtx); s != nil || lp != nil {
+		t.Fatalf("batchFromContext(nil) = %v, %v; want nil, nil", s, lp)
+	}
+	ctx := WithBatchContext(nilCtx)
+	if s, lp := batchFromContext(ctx); s == nil || lp == nil {
+		t.Fatalf("WithBatchContext(nil) did not attach batch state: %v, %v", s, lp)
+	}
+}

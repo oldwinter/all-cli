@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/oldwinter/all-cli/internal/execx"
 )
@@ -28,13 +29,29 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 	warnings := []string{}
 	errs := []string{}
 
-	ctxName, err := a.currentContext(ctx)
-	if err != nil {
-		errs = append(errs, err.Error())
+	var (
+		ctxName string
+		ctxErr  error
+		ns      string
+		nsErr   error
+		wg      sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ctxName, ctxErr = a.currentContext(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		ns, nsErr = a.currentNamespace(ctx)
+	}()
+	wg.Wait()
+
+	if ctxErr != nil {
+		errs = append(errs, ctxErr.Error())
 	}
-	ns, err := a.currentNamespace(ctx)
-	if err != nil {
-		errs = append(errs, err.Error())
+	if nsErr != nil {
+		errs = append(errs, nsErr.Error())
 	}
 
 	cur := map[string]string{}

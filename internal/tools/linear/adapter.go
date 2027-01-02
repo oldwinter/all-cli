@@ -305,6 +305,7 @@ func parseLocalTOMLFile(path string, isCredentialsFile bool, state *LocalState, 
 	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
 	for scanner.Scan() {
 		line := stripTOMLComment(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "[") {

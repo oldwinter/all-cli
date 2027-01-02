@@ -198,21 +198,25 @@ func TestCurrentMissingBinaryDoesNotReportLoggedOut(t *testing.T) {
 func TestCurrentNotLoggedInWhenWhoamiFails(t *testing.T) {
 	t.Parallel()
 
-	a := New(fakeRunner{
-		results: map[string]execx.CmdResult{
-			"wrangler whoami --json": {
+	calls := 0
+	runner := execx.RunnerFunc(func(_ context.Context, name string, args ...string) execx.CmdResult {
+		calls++
+		key := name + " " + strings.Join(args, " ")
+		if key == "wrangler whoami --json" {
+			return execx.CmdResult{
 				ExitCode: 1,
 				Err:      errors.New("exit status 1"),
 				Stderr:   "Not logged in",
-			},
-			"wrangler whoami": {
-				ExitCode: 1,
-				Err:      errors.New("exit status 1"),
-				Stderr:   "You are not logged in",
-			},
-		},
+			}
+		}
+		return execx.CmdResult{
+			ExitCode: 1,
+			Err:      errors.New("exit status 1"),
+			Stderr:   "You are not logged in",
+		}
 	})
 
+	a := New(runner)
 	cur, warnings, errs, err := a.Current(context.Background())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -222,5 +226,28 @@ func TestCurrentNotLoggedInWhenWhoamiFails(t *testing.T) {
 	}
 	if len(warnings) != 0 || len(errs) != 0 {
 		t.Fatalf("unexpected diagnostics: %#v %#v", warnings, errs)
+	}
+	if calls != 1 {
+		t.Fatalf("runner calls = %d, want 1 (should not spawn fallback when --json reports not logged in)", calls)
+	}
+}
+
+func TestWhoamiParsesJSONWithLeadingBanner(t *testing.T) {
+	t.Parallel()
+
+	a := New(fakeRunner{
+		results: map[string]execx.CmdResult{
+			"wrangler whoami --json": {
+				Stdout: "⛅️ wrangler 4.0.0\n{\"loggedIn\":true,\"accounts\":[{\"id\":\"3ba1294bcdfb7a6f8c113ebc120411df\"}]}\n",
+			},
+		},
+	})
+
+	got, _, _, err := a.Whoami(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !got.LoggedIn || len(got.AccountIDs) != 1 {
+		t.Fatalf("unexpected whoami: %#v", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/oldwinter/all-cli/internal/execx"
 )
@@ -53,18 +54,36 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 	warnings := []string{}
 	errs := []string{}
 
-	effective, w1, e1, err := a.EffectiveStatus(ctx)
+	var (
+		effective Instance
+		w1, e1    []string
+		err1      error
+		global    string
+		w2, e2    []string
+		err2      error
+		wg        sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		effective, w1, e1, err1 = a.EffectiveStatus(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		global, w2, e2, err2 = a.GlobalHost(ctx)
+	}()
+	wg.Wait()
+
 	warnings = append(warnings, w1...)
 	errs = append(errs, e1...)
-	if err != nil {
-		errs = append(errs, err.Error())
+	if err1 != nil {
+		errs = append(errs, err1.Error())
 	}
 
-	global, w2, e2, err := a.GlobalHost(ctx)
 	warnings = append(warnings, w2...)
 	errs = append(errs, e2...)
-	if err != nil {
-		errs = append(errs, err.Error())
+	if err2 != nil {
+		errs = append(errs, err2.Error())
 	}
 
 	cur := map[string]string{}

@@ -267,13 +267,14 @@ func registryForToolsFilter(toolsFilter string) ([]tools.ToolDefinition, error) 
 func evaluateStatusRegistry(ctx context.Context, reg []tools.ToolDefinition, runner execx.Runner, timeouts timeoutSetting, evalOpts tools.EvalOptions, spinner *progressSpinner) model.StatusReport {
 	report := model.NewStatusReport(len(reg))
 	report.GeneratedAt = time.Now()
+	batchCtx := tools.WithBatchContext(ctx)
 
 	var wg sync.WaitGroup
 	for i, def := range reg {
 		wg.Add(1)
 		go func(i int, def tools.ToolDefinition) {
 			defer wg.Done()
-			report.Tools[i] = evalToolSummary(ctx, def, runnerForTool(runner, timeouts, def), evalOpts)
+			report.Tools[i] = evalToolSummary(batchCtx, def, runnerForTool(runner, timeouts, def), evalOpts)
 			if spinner != nil {
 				spinner.Inc(def.ID)
 			}
