@@ -133,12 +133,30 @@ func TestCheckAgentGuideAcceptsExistingRecipesAndLinks(t *testing.T) {
 	}
 }
 
-func TestRepositoryPolicy(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller() could not locate the repository")
+func repositoryRoot(t *testing.T) string {
+	t.Helper()
+
+	if wd, err := os.Getwd(); err == nil {
+		for dir := wd; ; dir = filepath.Dir(dir) {
+			if _, statErr := os.Stat(filepath.Join(dir, "go.mod")); statErr == nil {
+				return dir
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+		}
 	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
+
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok || !filepath.IsAbs(currentFile) {
+		t.Fatal("could not locate the repository root from working directory or runtime.Caller")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", ".."))
+}
+
+func TestRepositoryPolicy(t *testing.T) {
+	root := repositoryRoot(t)
 
 	violations, err := Audit(root, Limits{MaxBytes: 1_048_576, MaxLines: 1_500})
 	if err != nil {
@@ -149,6 +167,11 @@ func TestRepositoryPolicy(t *testing.T) {
 		t.Fatalf("CheckAgentGuide() error = %v", err)
 	}
 	violations = append(violations, agentViolations...)
+	guardrailViolations, err := AuditGuardrails(root)
+	if err != nil {
+		t.Fatalf("AuditGuardrails() error = %v", err)
+	}
+	violations = append(violations, guardrailViolations...)
 	if len(violations) == 0 {
 		return
 	}
