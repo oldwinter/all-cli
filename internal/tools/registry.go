@@ -142,11 +142,12 @@ type ToolDefinition struct {
 
 	Capabilities model.Capability
 
-	ConfigCheck        func(ctx context.Context, runner execx.Runner, installed bool) (model.ConfiguredState, []string, []string)
-	Current            func(ctx context.Context, runner execx.Runner, installed bool) (map[string]string, []string, []string)
-	OfflineConfigCheck func(ctx context.Context, installed bool) (model.ConfiguredState, []string, []string)
-	OfflineCurrent     func(ctx context.Context, installed bool) (map[string]string, []string, []string)
-	CredentialStorage  func(ctx context.Context, runner execx.Runner, installed bool, offline bool) model.CredentialStorageKind
+	ConfigCheck         func(ctx context.Context, runner execx.Runner, installed bool) (model.ConfiguredState, []string, []string)
+	Current             func(ctx context.Context, runner execx.Runner, installed bool) (map[string]string, []string, []string)
+	OfflineConfigCheck  func(ctx context.Context, installed bool) (model.ConfiguredState, []string, []string)
+	OfflineCurrent      func(ctx context.Context, installed bool) (map[string]string, []string, []string)
+	CredentialStorage   func(ctx context.Context, runner execx.Runner, installed bool, offline bool) model.CredentialStorageKind
+	concurrentCallbacks bool
 }
 
 func buildDefaultRegistrySlice() []ToolDefinition {
@@ -301,25 +302,25 @@ func k9sTool() ToolDefinition {
 
 func withNetworkOffline(
 	def ToolDefinition,
-	offlineCfg func() (model.ConfiguredState, []string, []string),
-	offlineCur func() (map[string]string, []string, []string),
+	offlineCfg func(context.Context) (model.ConfiguredState, []string, []string),
+	offlineCur func(context.Context) (map[string]string, []string, []string),
 	credStorage func(context.Context, execx.Runner, bool) model.CredentialStorageKind,
 ) ToolDefinition {
 	def.NeedsNetwork = true
 	if offlineCfg != nil {
-		def.OfflineConfigCheck = func(_ context.Context, installed bool) (model.ConfiguredState, []string, []string) {
+		def.OfflineConfigCheck = func(ctx context.Context, installed bool) (model.ConfiguredState, []string, []string) {
 			if !installed {
 				return model.ConfiguredUnknown, nil, nil
 			}
-			return offlineCfg()
+			return offlineCfg(ctx)
 		}
 	}
 	if offlineCur != nil {
-		def.OfflineCurrent = func(_ context.Context, installed bool) (map[string]string, []string, []string) {
+		def.OfflineCurrent = func(ctx context.Context, installed bool) (map[string]string, []string, []string) {
 			if !installed {
 				return nil, nil, nil
 			}
-			return offlineCur()
+			return offlineCur(ctx)
 		}
 	}
 	if credStorage != nil {
@@ -353,10 +354,14 @@ func ghTool() ToolDefinition {
 			model.Capability{HasContexts: true, CanSwitch: true},
 			func(r execx.Runner) ToolAdapter { return gh.New(r) },
 		),
-		func() (model.ConfiguredState, []string, []string) { return ghOfflineConfigured(defaultLocalProbeEnv()) },
-		func() (map[string]string, []string, []string) { return ghOfflineCurrent(defaultLocalProbeEnv()) },
+		func(ctx context.Context) (model.ConfiguredState, []string, []string) {
+			return ghOfflineConfigured(localProbeEnvFor(ctx))
+		},
+		func(ctx context.Context) (map[string]string, []string, []string) {
+			return ghOfflineCurrent(localProbeEnvFor(ctx))
+		},
 		func(ctx context.Context, runner execx.Runner, offline bool) model.CredentialStorageKind {
-			return ghCredentialStorage(ctx, runner, offline, defaultLocalProbeEnv())
+			return ghCredentialStorage(ctx, runner, offline, localProbeEnvFor(ctx))
 		},
 	)
 }
@@ -367,12 +372,14 @@ func glabTool() ToolDefinition {
 			model.Capability{HasContexts: true, CanSwitch: true},
 			func(r execx.Runner) ToolAdapter { return glab.New(r) },
 		),
-		func() (model.ConfiguredState, []string, []string) {
-			return glabOfflineConfigured(defaultLocalProbeEnv())
+		func(ctx context.Context) (model.ConfiguredState, []string, []string) {
+			return glabOfflineConfigured(localProbeEnvFor(ctx))
 		},
-		func() (map[string]string, []string, []string) { return glabOfflineCurrent(defaultLocalProbeEnv()) },
-		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
-			return glabCredentialStorage(defaultLocalProbeEnv())
+		func(ctx context.Context) (map[string]string, []string, []string) {
+			return glabOfflineCurrent(localProbeEnvFor(ctx))
+		},
+		func(ctx context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return glabCredentialStorage(localProbeEnvFor(ctx))
 		},
 	)
 }
@@ -383,8 +390,12 @@ func linearTool() ToolDefinition {
 			model.Capability{HasContexts: true},
 			func(r execx.Runner) ToolAdapter { return linear.New(r) },
 		),
-		func() (model.ConfiguredState, []string, []string) { return linear.New(nil).OfflineConfigured() },
-		func() (map[string]string, []string, []string) { return linear.New(nil).OfflineCurrent() },
+		func(_ context.Context) (model.ConfiguredState, []string, []string) {
+			return linear.New(nil).OfflineConfigured()
+		},
+		func(_ context.Context) (map[string]string, []string, []string) {
+			return linear.New(nil).OfflineCurrent()
+		},
 		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
 			return linear.New(nil).CredentialStorage()
 		},
@@ -414,8 +425,10 @@ func orcaTool() ToolDefinition {
 			model.Capability{HasContexts: true},
 			func(r execx.Runner) ToolAdapter { return orca.New(r) },
 		),
-		func() (model.ConfiguredState, []string, []string) { return orca.New(nil).OfflineConfigured() },
-		func() (map[string]string, []string, []string) { return orca.New(nil).OfflineCurrent() },
+		func(_ context.Context) (model.ConfiguredState, []string, []string) {
+			return orca.New(nil).OfflineConfigured()
+		},
+		func(_ context.Context) (map[string]string, []string, []string) { return orca.New(nil).OfflineCurrent() },
 		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
 			return orca.New(nil).CredentialStorage()
 		},
@@ -428,8 +441,12 @@ func magpieTool() ToolDefinition {
 			model.Capability{HasContexts: true},
 			func(r execx.Runner) ToolAdapter { return magpie.New(r) },
 		),
-		func() (model.ConfiguredState, []string, []string) { return magpie.New(nil).OfflineConfigured() },
-		func() (map[string]string, []string, []string) { return magpie.New(nil).OfflineCurrent() },
+		func(_ context.Context) (model.ConfiguredState, []string, []string) {
+			return magpie.New(nil).OfflineConfigured()
+		},
+		func(_ context.Context) (map[string]string, []string, []string) {
+			return magpie.New(nil).OfflineCurrent()
+		},
 		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
 			return magpie.New(nil).CredentialStorage()
 		},
@@ -442,8 +459,12 @@ func herdrTool() ToolDefinition {
 			model.Capability{HasContexts: true},
 			func(r execx.Runner) ToolAdapter { return herdr.New(r) },
 		),
-		func() (model.ConfiguredState, []string, []string) { return herdr.New(nil).OfflineConfigured() },
-		func() (map[string]string, []string, []string) { return herdr.New(nil).OfflineCurrent() },
+		func(_ context.Context) (model.ConfiguredState, []string, []string) {
+			return herdr.New(nil).OfflineConfigured()
+		},
+		func(_ context.Context) (map[string]string, []string, []string) {
+			return herdr.New(nil).OfflineCurrent()
+		},
 		nil,
 	)
 }
@@ -482,12 +503,14 @@ func wranglerTool() ToolDefinition {
 			model.Capability{HasContexts: true},
 			func(r execx.Runner) ToolAdapter { return wrangler.New(r) },
 		),
-		func() (model.ConfiguredState, []string, []string) {
-			return wranglerOfflineConfigured(defaultLocalProbeEnv())
+		func(ctx context.Context) (model.ConfiguredState, []string, []string) {
+			return wranglerOfflineConfigured(localProbeEnvFor(ctx))
 		},
-		func() (map[string]string, []string, []string) { return wranglerOfflineCurrent(defaultLocalProbeEnv()) },
-		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
-			return wranglerCredentialStorage(defaultLocalProbeEnv())
+		func(ctx context.Context) (map[string]string, []string, []string) {
+			return wranglerOfflineCurrent(localProbeEnvFor(ctx))
+		},
+		func(ctx context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return wranglerCredentialStorage(localProbeEnvFor(ctx))
 		},
 	)
 	def.Timeout = 10 * time.Second
@@ -509,12 +532,14 @@ func vercelTool() ToolDefinition {
 				return vercel.New(runner).Current(ctx)
 			},
 		),
-		func() (model.ConfiguredState, []string, []string) {
-			return vercelOfflineConfigured(defaultLocalProbeEnv())
+		func(ctx context.Context) (model.ConfiguredState, []string, []string) {
+			return vercelOfflineConfigured(localProbeEnvFor(ctx))
 		},
-		func() (map[string]string, []string, []string) { return vercelOfflineCurrent(defaultLocalProbeEnv()) },
-		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
-			return vercelCredentialStorage(defaultLocalProbeEnv())
+		func(ctx context.Context) (map[string]string, []string, []string) {
+			return vercelOfflineCurrent(localProbeEnvFor(ctx))
+		},
+		func(ctx context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return vercelCredentialStorage(localProbeEnvFor(ctx))
 		},
 	)
 }
@@ -534,12 +559,14 @@ func railwayTool() ToolDefinition {
 				return railway.New(runner).Current(ctx)
 			},
 		),
-		func() (model.ConfiguredState, []string, []string) {
-			return railwayOfflineConfigured(defaultLocalProbeEnv())
+		func(ctx context.Context) (model.ConfiguredState, []string, []string) {
+			return railwayOfflineConfigured(localProbeEnvFor(ctx))
 		},
-		func() (map[string]string, []string, []string) { return railwayOfflineCurrent(defaultLocalProbeEnv()) },
-		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
-			return railwayCredentialStorage(defaultLocalProbeEnv())
+		func(ctx context.Context) (map[string]string, []string, []string) {
+			return railwayOfflineCurrent(localProbeEnvFor(ctx))
+		},
+		func(ctx context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return railwayCredentialStorage(localProbeEnvFor(ctx))
 		},
 	)
 }
@@ -559,12 +586,14 @@ func netlifyTool() ToolDefinition {
 				return netlify.New(runner).Current(ctx)
 			},
 		),
-		func() (model.ConfiguredState, []string, []string) {
-			return netlifyOfflineConfigured(defaultLocalProbeEnv())
+		func(ctx context.Context) (model.ConfiguredState, []string, []string) {
+			return netlifyOfflineConfigured(localProbeEnvFor(ctx))
 		},
-		func() (map[string]string, []string, []string) { return netlifyOfflineCurrent(defaultLocalProbeEnv()) },
-		func(_ context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
-			return netlifyCredentialStorage(defaultLocalProbeEnv())
+		func(ctx context.Context) (map[string]string, []string, []string) {
+			return netlifyOfflineCurrent(localProbeEnvFor(ctx))
+		},
+		func(ctx context.Context, _ execx.Runner, _ bool) model.CredentialStorageKind {
+			return netlifyCredentialStorage(localProbeEnvFor(ctx))
 		},
 	)
 }
@@ -598,7 +627,9 @@ var (
 func initBuiltInRegistry() {
 	defaultRegistryList = buildDefaultRegistrySlice()
 	defaultRegistryByID = make(map[string]ToolDefinition, len(defaultRegistryList))
-	for _, def := range defaultRegistryList {
+	for i := range defaultRegistryList {
+		defaultRegistryList[i].concurrentCallbacks = true
+		def := defaultRegistryList[i]
 		if _, exists := defaultRegistryByID[def.ID]; exists {
 			panic("tools: duplicate registry id " + def.ID)
 		}

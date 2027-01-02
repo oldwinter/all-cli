@@ -31,6 +31,7 @@ func (b *trackingBody) Close() error {
 }
 
 func TestNewPosthogSinkRejectsNonHTTPHost(t *testing.T) {
+	t.Parallel()
 	_, err := newPosthogSink(Config{
 		PostHogHost:        "ftp://analytics.example.com",
 		InstallationIDPath: filepath.Join(t.TempDir(), "installation-id"),
@@ -41,6 +42,7 @@ func TestNewPosthogSinkRejectsNonHTTPHost(t *testing.T) {
 }
 
 func TestPosthogCaptureDrainsResponseBody(t *testing.T) {
+	t.Parallel()
 	body := &trackingBody{reader: strings.NewReader("response")}
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: body, Header: make(http.Header)}, nil

@@ -50,7 +50,8 @@ passes and 1 when one or more violations are detected.`,
 
 			timeouts := opts.timeouts()
 			evalOpts := opts.evalOptions()
-			report := guard.Evaluate(cmd.Context(), resolvedPath, cfg, func(ctx context.Context, def tools.ToolDefinition) model.ToolSummary {
+			batchCtx := tools.WithBatchContext(cmd.Context())
+			report := guard.Evaluate(batchCtx, resolvedPath, cfg, func(ctx context.Context, def tools.ToolDefinition) model.ToolSummary {
 				return evalToolSummary(ctx, def, runnerForTool(runner, timeouts, def), evalOpts)
 			})
 

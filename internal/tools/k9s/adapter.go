@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/oldwinter/all-cli/internal/execx"
 	"github.com/oldwinter/all-cli/internal/tools/kubectl"
@@ -24,8 +25,24 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 	warnings := []string{}
 	errs := []string{}
 
-	kub := kubectl.New(a.runner)
-	cur, w1, e1, err := kub.Current(ctx)
+	var (
+		cur    map[string]string
+		w1, e1 []string
+		err    error
+		res    execx.CmdResult
+		wg     sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		cur, w1, e1, err = kubectl.New(a.runner).Current(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		res = a.runner.Run(ctx, "k9s", "info")
+	}()
+	wg.Wait()
+
 	warnings = append(warnings, w1...)
 	errs = append(errs, e1...)
 	if err != nil {
@@ -38,7 +55,6 @@ func (a Adapter) Current(ctx context.Context) (map[string]string, []string, []st
 		out["namespace"] = v
 	}
 
-	res := a.runner.Run(ctx, "k9s", "info")
 	if res.OK() {
 		configPath := parseK9sInfoConfig(res.Stdout)
 		if strings.TrimSpace(configPath) != "" {

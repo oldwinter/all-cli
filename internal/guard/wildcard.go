@@ -3,129 +3,193 @@ package guard
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // ErrBadPattern indicates a malformed wildcard pattern.
 var ErrBadPattern = errors.New("syntax error in pattern")
 
 func validateWildcard(pattern string) error {
-	_, err := compileWildcard(pattern)
-	return err
-}
-
-func matchWildcard(pattern, value string) (bool, error) {
-	re, err := compileWildcard(pattern)
-	if err != nil {
-		return false, err
+	if !strings.ContainsAny(pattern, "[\\") {
+		return nil
 	}
-	return re.MatchString(value), nil
-}
-
-// compileWildcard translates a string glob pattern into an anchored RE2 regexp.
-// Unlike path.Match, '*' and '?' match any rune including '/', so patterns such
-// as "*prod*" match EKS ARNs, OpenShift contexts, URLs, and SSO profile names.
-func compileWildcard(pattern string) (*regexp.Regexp, error) {
-	runes := []rune(pattern)
-	var buf strings.Builder
-	buf.WriteString("^(?s:")
-
-	for i := 0; i < len(runes); {
-		switch runes[i] {
-		case '*':
-			buf.WriteString(".*")
-			i++
-		case '?':
-			buf.WriteByte('.')
-			i++
+	for i := 0; i < len(pattern); {
+		switch pattern[i] {
 		case '\\':
-			if i+1 >= len(runes) {
-				return nil, fmt.Errorf("%w: trailing backslash", ErrBadPattern)
+			if i+1 >= len(pattern) {
+				return fmt.Errorf("%w: trailing backslash", ErrBadPattern)
 			}
-			buf.WriteString(regexp.QuoteMeta(string(runes[i+1])))
-			i += 2
+			_, sz := utf8.DecodeRuneInString(pattern[i+1:])
+			i += 1 + sz
 		case '[':
-			next, err := parseCharClass(runes, i, &buf)
+			next, err := validateCharClass(pattern, i)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			i = next
 		default:
-			buf.WriteString(regexp.QuoteMeta(string(runes[i])))
-			i++
+			_, sz := utf8.DecodeRuneInString(pattern[i:])
+			i += sz
 		}
 	}
-
-	buf.WriteString(")$")
-	re, err := regexp.Compile(buf.String())
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrBadPattern, err)
-	}
-	return re, nil
+	return nil
 }
 
-func parseCharClass(runes []rune, start int, buf *strings.Builder) (int, error) {
-	i := start + 1
-	if i >= len(runes) {
-		return 0, fmt.Errorf("%w: unclosed character class", ErrBadPattern)
+// matchWildcard evaluates a glob pattern against value in linear O(len(pattern)*len(value))
+// time with zero heap allocations. Unlike path.Match, '*' and '?' match any rune
+// including '/', so patterns such as "*prod*" match EKS ARNs, OpenShift contexts,
+// URLs, and SSO profile names.
+func matchWildcard(pattern, value string) (bool, error) {
+	if !strings.ContainsAny(pattern, "*?[\\") {
+		return pattern == value, nil
 	}
 
-	buf.WriteByte('[')
-	if runes[i] == '^' || runes[i] == '!' {
-		buf.WriteByte('^')
+	pi, vi := 0, 0
+	starPat, starVal := -1, -1
+
+	for vi < len(value) {
+		if pi < len(pattern) {
+			if pattern[pi] == '*' {
+				for pi < len(pattern) && pattern[pi] == '*' {
+					pi++
+				}
+				starPat = pi
+				starVal = vi
+				continue
+			}
+			matched, nextPi, nextVi, err := matchWildcardStep(pattern, pi, value, vi)
+			if err != nil {
+				return false, err
+			}
+			if matched {
+				pi = nextPi
+				vi = nextVi
+				continue
+			}
+		}
+		if starPat >= 0 {
+			_, vsz := utf8.DecodeRuneInString(value[starVal:])
+			starVal += vsz
+			vi = starVal
+			pi = starPat
+			continue
+		}
+		if err := validateWildcard(pattern[pi:]); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+
+	for pi < len(pattern) && pattern[pi] == '*' {
+		pi++
+	}
+	if pi == len(pattern) {
+		return true, nil
+	}
+	if err := validateWildcard(pattern[pi:]); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+func matchWildcardStep(pattern string, pi int, value string, vi int) (bool, int, int, error) {
+	vr, vsz := utf8.DecodeRuneInString(value[vi:])
+	switch pattern[pi] {
+	case '?':
+		return true, pi + 1, vi + vsz, nil
+	case '\\':
+		if pi+1 >= len(pattern) {
+			return false, 0, 0, fmt.Errorf("%w: trailing backslash", ErrBadPattern)
+		}
+		pr, psz := utf8.DecodeRuneInString(pattern[pi+1:])
+		if pr == vr {
+			return true, pi + 1 + psz, vi + vsz, nil
+		}
+		return false, 0, 0, nil
+	case '[':
+		matched, nextPi, err := matchCharClass(pattern, pi, vr)
+		if err != nil {
+			return false, 0, 0, err
+		}
+		if matched {
+			return true, nextPi, vi + vsz, nil
+		}
+		return false, 0, 0, nil
+	default:
+		pr, psz := utf8.DecodeRuneInString(pattern[pi:])
+		if pr == vr {
+			return true, pi + psz, vi + vsz, nil
+		}
+		return false, 0, 0, nil
+	}
+}
+
+func validateCharClass(pattern string, start int) (int, error) {
+	_, next, err := matchCharClass(pattern, start, 0)
+	return next, err
+}
+
+func matchCharClass(pattern string, start int, target rune) (bool, int, error) {
+	i := start + 1
+	if i >= len(pattern) {
+		return false, 0, fmt.Errorf("%w: unclosed character class", ErrBadPattern)
+	}
+
+	negated := false
+	if pattern[i] == '^' || pattern[i] == '!' {
+		negated = true
 		i++
 	}
 
 	count := 0
-	for i < len(runes) {
-		if runes[i] == ']' {
+	matched := false
+	for i < len(pattern) {
+		if pattern[i] == ']' {
 			if count == 0 {
-				return 0, fmt.Errorf("%w: empty character class", ErrBadPattern)
+				return false, 0, fmt.Errorf("%w: empty character class", ErrBadPattern)
 			}
-			buf.WriteByte(']')
-			return i + 1, nil
+			if negated {
+				matched = !matched
+			}
+			return matched, i + 1, nil
 		}
 
-		lo, next, err := readClassAtom(runes, i)
+		lo, next, err := readClassAtom(pattern, i)
 		if err != nil {
-			return 0, err
+			return false, 0, err
 		}
-		if next < len(runes) && runes[next] == '-' && next+1 < len(runes) && runes[next+1] != ']' {
-			hi, afterHi, err := readClassAtom(runes, next+1)
+		if next < len(pattern) && pattern[next] == '-' && next+1 < len(pattern) && pattern[next+1] != ']' {
+			hi, afterHi, err := readClassAtom(pattern, next+1)
 			if err != nil {
-				return 0, err
+				return false, 0, err
 			}
 			if hi < lo {
-				return 0, fmt.Errorf("%w: invalid range %q-%q", ErrBadPattern, lo, hi)
+				return false, 0, fmt.Errorf("%w: invalid range %q-%q", ErrBadPattern, lo, hi)
 			}
-			writeClassRune(buf, lo)
-			buf.WriteByte('-')
-			writeClassRune(buf, hi)
+			if target >= lo && target <= hi {
+				matched = true
+			}
 			i = afterHi
 		} else {
-			writeClassRune(buf, lo)
+			if target == lo {
+				matched = true
+			}
 			i = next
 		}
 		count++
 	}
-	return 0, fmt.Errorf("%w: unclosed character class", ErrBadPattern)
+	return false, 0, fmt.Errorf("%w: unclosed character class", ErrBadPattern)
 }
 
-func readClassAtom(runes []rune, idx int) (rune, int, error) {
-	if runes[idx] != '\\' {
-		return runes[idx], idx + 1, nil
+func readClassAtom(pattern string, idx int) (rune, int, error) {
+	if pattern[idx] != '\\' {
+		r, sz := utf8.DecodeRuneInString(pattern[idx:])
+		return r, idx + sz, nil
 	}
-	if idx+1 >= len(runes) {
+	if idx+1 >= len(pattern) {
 		return 0, 0, fmt.Errorf("%w: trailing backslash in character class", ErrBadPattern)
 	}
-	return runes[idx+1], idx + 2, nil
-}
-
-func writeClassRune(buf *strings.Builder, r rune) {
-	switch r {
-	case '\\', ']', '^', '-', '[':
-		buf.WriteByte('\\')
-	}
-	buf.WriteRune(r)
+	r, sz := utf8.DecodeRuneInString(pattern[idx+1:])
+	return r, idx + 1 + sz, nil
 }

@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  test:
+  checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -70,31 +70,23 @@ jobs:
             exit 1
           fi
 
-      - name: Test with timing events
-        shell: bash
-        run: |
-          set -o pipefail
-          go test -json ./... | tee quality-metrics/test-events.json
-
-      - name: Test (race detector)
-        run: go test -race ./...
+      - name: Test with timing events and coverage threshold
+        env:
+          COVERAGE_FILE: quality-metrics/coverage.out
+          COVERAGE_MIN: "80.0"
+          TEST_JSON_OUT: quality-metrics/test-events.json
+        run: bash scripts/check-coverage.sh
 
       - name: Test stability (three passes)
         shell: bash
         run: |
           set -o pipefail
-          go test -count=3 -json ./... | tee quality-metrics/stability-events.json
+          go test -count=3 -json ./... | tee quality-metrics/stability-events.json >/dev/null
           {
             echo "### Test stability"
             echo
             echo "Every package passed three consecutive executions."
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Enforce coverage threshold
-        env:
-          COVERAGE_FILE: quality-metrics/coverage.out
-          COVERAGE_MIN: "80.0"
-        run: bash scripts/check-coverage.sh
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v10.0.0
@@ -130,6 +122,42 @@ jobs:
           path: quality-metrics/
           if-no-files-found: error
           retention-days: 30
+
+  test-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test (race detector)
+        run: go test -race ./...
+
+  # Required branch-protection check: fails closed unless both parallel Linux
+  # jobs (`checks` and `test-race`) succeed.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [checks, test-race]
+    if: always()
+    steps:
+      - name: Verify required CI jobs passed
+        shell: bash
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          RACE_RESULT: ${{ needs.test-race.result }}
+        run: |
+          echo "checks=${CHECKS_RESULT} test-race=${RACE_RESULT}"
+          if [[ "${CHECKS_RESULT}" != "success" || "${RACE_RESULT}" != "success" ]]; then
+            echo "required CI job did not succeed" >&2
+            exit 1
+          fi
 
   test-windows:
     runs-on: windows-latest

@@ -16,19 +16,26 @@ import (
 
 // captureServer records every request body sent to a fake Sentry/PostHog endpoint.
 type captureServer struct {
-	mu     sync.Mutex
-	bodies []string
-	server *httptest.Server
+	mu       sync.Mutex
+	bodies   []string
+	received chan struct{}
+	server   *httptest.Server
 }
 
 func newCaptureServer(t *testing.T) *captureServer {
 	t.Helper()
-	c := &captureServer{}
+	c := &captureServer{
+		received: make(chan struct{}, 16),
+	}
 	c.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		c.mu.Lock()
 		c.bodies = append(c.bodies, string(body))
 		c.mu.Unlock()
+		select {
+		case c.received <- struct{}{}:
+		default:
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(c.server.Close)
@@ -42,16 +49,17 @@ func (c *captureServer) payloads() []string {
 }
 
 // sentryFixture returns a Config pointing at a local sink.
-func sentryFixture(t *testing.T, sinkURL string) Config {
+func sentryFixture(t *testing.T, server *httptest.Server) Config {
 	t.Helper()
 	// Sentry DSN form: scheme://publickey@host/projectID. The sink URL already
 	// carries scheme://host:port, so insert the public key before the host.
-	dsn := strings.Replace(sinkURL, "://", "://publickey@", 1) + "/1"
+	dsn := strings.Replace(server.URL, "://", "://publickey@", 1) + "/1"
 	return Config{
 		SentryDSN:          dsn,
 		SentryEnvironment:  "test",
 		Release:            "test-release",
 		InstallationIDPath: t.TempDir() + "/installation-id",
+		HTTPClient:         server.Client(),
 	}
 }
 
@@ -63,6 +71,7 @@ func sentryFixture(t *testing.T, sinkURL string) Config {
 // scanners do not mistake this test data for a live credential. The shapes still
 // exercise the same scrubber paths as the real leaks they stand in for.
 func TestSentryNeverTransmitsSensitiveContent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		commandErr  error
@@ -112,8 +121,9 @@ func TestSentryNeverTransmitsSensitiveContent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			sink := newCaptureServer(t)
-			config := sentryFixture(t, sink.server.URL)
+			config := sentryFixture(t, sink.server)
 			recorder, err := New(config)
 			if err != nil {
 				t.Fatalf("New: %v", err)
@@ -138,8 +148,9 @@ func TestSentryNeverTransmitsSensitiveContent(t *testing.T) {
 // TestSentryPayloadCarriesUsefulClassification ensures the privacy fix did not
 // strip the signal operators actually need.
 func TestSentryPayloadCarriesUsefulClassification(t *testing.T) {
+	t.Parallel()
 	sink := newCaptureServer(t)
-	recorder, err := New(sentryFixture(t, sink.server.URL))
+	recorder, err := New(sentryFixture(t, sink.server))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -160,6 +171,7 @@ func TestSentryPayloadCarriesUsefulClassification(t *testing.T) {
 }
 
 func TestErrorClass(t *testing.T) {
+	t.Parallel()
 	exitErr := &exec.ExitError{}
 	tests := []struct {
 		name string
@@ -188,6 +200,7 @@ func TestErrorClass(t *testing.T) {
 }
 
 func TestMarkBenignExitIsRecognised(t *testing.T) {
+	t.Parallel()
 	base := errors.New("snapshot differences found")
 	wrapped := MarkBenignExit(base)
 
@@ -208,8 +221,9 @@ func TestMarkBenignExitIsRecognised(t *testing.T) {
 // TestBenignExitIsNotSentToSentry verifies that `diff --exit-code` reporting a
 // difference is not treated as a crash.
 func TestBenignExitIsNotSentToSentry(t *testing.T) {
+	t.Parallel()
 	sink := newCaptureServer(t)
-	recorder, err := New(sentryFixture(t, sink.server.URL))
+	recorder, err := New(sentryFixture(t, sink.server))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -224,6 +238,7 @@ func TestBenignExitIsNotSentToSentry(t *testing.T) {
 // TestNewDegradesInsteadOfFailing verifies that a misconfigured sink disables
 // only that sink. Previously a typo'd POSTHOG_HOST made the whole CLI exit 1.
 func TestNewDegradesInsteadOfFailing(t *testing.T) {
+	t.Parallel()
 	recorder, err := New(Config{
 		PostHogKey:  "phc_test",
 		PostHogHost: "not a url",
@@ -247,6 +262,7 @@ func TestNewDegradesInsteadOfFailing(t *testing.T) {
 }
 
 func TestNewKeepsValidSinks(t *testing.T) {
+	t.Parallel()
 	recorder, err := New(Config{
 		PostHogKey:         "phc_test",
 		PostHogHost:        "https://us.i.posthog.com",
@@ -264,6 +280,7 @@ func TestNewKeepsValidSinks(t *testing.T) {
 }
 
 func TestWarningsOnNilRecorder(t *testing.T) {
+	t.Parallel()
 	var recorder *Recorder
 	if got := recorder.Warnings(); got != nil {
 		t.Fatalf("expected nil warnings from a nil recorder, got %v", got)
@@ -272,13 +289,22 @@ func TestWarningsOnNilRecorder(t *testing.T) {
 
 // TestFinishDoesNotBlockOnSlowSink verifies the shared 200ms exit budget.
 func TestFinishDoesNotBlockOnSlowSink(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(2 * time.Second)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
+	// Register Close before close(release) so LIFO cleanup unblocks the handler
+	// immediately and slow.Close() does not stall test teardown for 2 seconds.
 	t.Cleanup(slow.Close)
+	t.Cleanup(func() { close(release) })
 
-	recorder, err := New(sentryFixture(t, slow.URL))
+	recorder, err := New(sentryFixture(t, slow))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -296,12 +322,14 @@ func TestFinishDoesNotBlockOnSlowSink(t *testing.T) {
 // TestPostHogPayloadHasNoErrorText verifies PostHog receives only the documented
 // anonymous fields.
 func TestPostHogPayloadHasNoErrorText(t *testing.T) {
+	t.Parallel()
 	sink := newCaptureServer(t)
 	recorder, err := New(Config{
 		PostHogKey:         "phc_test",
 		PostHogHost:        sink.server.URL,
 		InstallationIDPath: t.TempDir() + "/installation-id",
 		Release:            "test-release",
+		HTTPClient:         sink.server.Client(),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -336,8 +364,9 @@ func TestPostHogPayloadHasNoErrorText(t *testing.T) {
 // TestFinishDeliversWhenParentContextCancelled guards the context.WithoutCancel
 // fix: a cancelled command context must not silently drop telemetry.
 func TestFinishDeliversWhenParentContextCancelled(t *testing.T) {
+	t.Parallel()
 	sink := newCaptureServer(t)
-	recorder, err := New(sentryFixture(t, sink.server.URL))
+	recorder, err := New(sentryFixture(t, sink.server))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -347,14 +376,13 @@ func TestFinishDeliversWhenParentContextCancelled(t *testing.T) {
 
 	recorder.Finish(ctx, span, "version", errors.New("boom"))
 
-	// Delivery is bounded by finishBudget, so poll briefly instead of assuming
-	// the request has already landed when Finish returns.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(sink.payloads()) > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	if len(sink.payloads()) > 0 {
+		return
 	}
-	t.Fatal("expected delivery even though the parent context was cancelled")
+	select {
+	case <-sink.received:
+		return
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected delivery even though the parent context was cancelled")
+	}
 }

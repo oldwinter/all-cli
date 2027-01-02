@@ -102,31 +102,29 @@ func DiscoverConfigPath(explicitPath, dir string) (string, error) {
 		return "", fmt.Errorf("guard --dir %s is not a directory", absStart)
 	}
 
-	gitRoot := findGitRoot(absStart)
-	stopDir := absStart
-	if gitRoot != "" {
-		stopDir = gitRoot
+	if found := findGuardConfigInDir(absStart); found != "" {
+		return found, nil
 	}
 
+	gitRoot := findGitRoot(absStart)
 	searched := make([]string, 0, 4)
-	cur := absStart
-	for {
-		searched = append(searched, cur)
-		for _, name := range ConfigFileNames {
-			candidate := filepath.Join(cur, name)
-			stat, statErr := os.Stat(candidate)
-			if statErr == nil && !stat.IsDir() {
-				return candidate, nil
+	searched = append(searched, absStart)
+	if gitRoot != "" && gitRoot != absStart {
+		cur := filepath.Dir(absStart)
+		for {
+			searched = append(searched, cur)
+			if found := findGuardConfigInDir(cur); found != "" {
+				return found, nil
 			}
+			if cur == gitRoot {
+				break
+			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
 		}
-		if cur == stopDir {
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		cur = parent
 	}
 
 	return "", &ConfigNotFoundError{
@@ -134,6 +132,17 @@ func DiscoverConfigPath(explicitPath, dir string) (string, error) {
 		GitRoot:      gitRoot,
 		SearchedDirs: searched,
 	}
+}
+
+func findGuardConfigInDir(dir string) string {
+	for _, name := range ConfigFileNames {
+		candidate := filepath.Join(dir, name)
+		stat, statErr := os.Stat(candidate)
+		if statErr == nil && !stat.IsDir() {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func findGitRoot(startDir string) string {

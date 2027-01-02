@@ -450,6 +450,21 @@ func TestWildcardMatchCrossesSlashesAndSupportsGlobs(t *testing.T) {
 		if err := validateWildcard(bad); err == nil {
 			t.Errorf("validateWildcard(%q) = nil, want error", bad)
 		}
+		if _, err := matchWildcard(bad, "x"); err == nil {
+			t.Errorf("matchWildcard(%q, %q) = nil err, want error", bad, "x")
+		}
+	}
+	if ok, err := matchWildcard("a**b", "a/x/y/b"); err != nil || !ok {
+		t.Errorf("matchWildcard(a**b) = %v, %v; want true, nil", ok, err)
+	}
+	if ok, err := matchWildcard("exact", "exact"); err != nil || !ok {
+		t.Errorf("matchWildcard(exact) = %v, %v; want true, nil", ok, err)
+	}
+	if _, err := matchWildcard("x[bad", "y"); err == nil {
+		t.Errorf("matchWildcard(x[bad, y) should report malformed pattern even after early mismatch")
+	}
+	if _, err := matchWildcard("x[bad", "x"); err == nil {
+		t.Errorf("matchWildcard(x[bad, x) should report malformed pattern at end of value")
 	}
 }
 

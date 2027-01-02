@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/oldwinter/all-cli/internal/model"
 )
@@ -51,14 +52,34 @@ func PrintCurrentSummary(w io.Writer, report model.StatusReport) {
 func currentCounts(report model.StatusReport) (int, int) {
 	active := 0
 	for _, tool := range report.Tools {
-		if formatCurrentSummary(tool) != "" {
+		if hasReadableCurrent(tool) {
 			active++
 		}
 	}
 	return len(report.Tools), active
 }
 
+func hasReadableCurrent(tool model.ToolSummary) bool {
+	for _, v := range tool.Current {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func plainTableCell(value string) string {
+	clean := true
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if b < 0x20 || b >= 0x7f || b == '"' || b == '\\' {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return value
+	}
 	quoted := strconv.QuoteToGraphic(value)
 	return quoted[1 : len(quoted)-1]
 }

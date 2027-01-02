@@ -60,8 +60,10 @@ func (w *captureWriter) Write(p []byte) (int, error) {
 }
 
 func TestProgressSpinner_StopBlocksUntilGoroutineExits(t *testing.T) {
+	t.Parallel()
 	w := newBlockingWriter()
 	p := newProgressSpinner(w, 1)
+	p.interval = 5 * time.Millisecond
 	p.Start()
 
 	select {
@@ -80,7 +82,7 @@ func TestProgressSpinner_StopBlocksUntilGoroutineExits(t *testing.T) {
 	select {
 	case <-stopped:
 		t.Fatal("Stop returned while spinner goroutine was still blocked writing")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(15 * time.Millisecond):
 		// expected: Stop should wait for the goroutine to exit.
 	}
 
@@ -98,8 +100,10 @@ func TestProgressSpinner_StopBlocksUntilGoroutineExits(t *testing.T) {
 }
 
 func TestProgressSpinner_ClearsLineOnEachUpdate(t *testing.T) {
+	t.Parallel()
 	w := newCaptureWriter()
 	p := newProgressSpinner(w, 2)
+	p.interval = 5 * time.Millisecond
 	p.Start()
 	defer p.Stop()
 
@@ -116,8 +120,10 @@ func TestProgressSpinner_ClearsLineOnEachUpdate(t *testing.T) {
 }
 
 func TestProgressSpinner_ShowsLastTool(t *testing.T) {
+	t.Parallel()
 	w := newCaptureWriter()
 	p := newProgressSpinner(w, 2)
+	p.interval = 5 * time.Millisecond
 	p.Inc("kubectl")
 	p.Start()
 	defer p.Stop()
@@ -135,6 +141,7 @@ func TestProgressSpinner_ShowsLastTool(t *testing.T) {
 }
 
 func TestProgressSpinner_IncUpdatesCounters(t *testing.T) {
+	t.Parallel()
 	p := newProgressSpinner(&bytes.Buffer{}, 3)
 
 	p.Inc("kubectl")
@@ -150,6 +157,7 @@ func TestProgressSpinner_IncUpdatesCounters(t *testing.T) {
 }
 
 func TestIsTerminalFalseOnClosedFile(t *testing.T) {
+	t.Parallel()
 	f, err := os.CreateTemp(t.TempDir(), "closed")
 	if err != nil {
 		t.Fatalf("create temp: %v", err)
@@ -166,6 +174,7 @@ func TestIsTerminalFalseOnClosedFile(t *testing.T) {
 }
 
 func TestIsTerminalFalseOnRegularFile(t *testing.T) {
+	t.Parallel()
 	f, err := os.CreateTemp(t.TempDir(), "regular")
 	if err != nil {
 		t.Fatalf("create temp: %v", err)
@@ -178,6 +187,7 @@ func TestIsTerminalFalseOnRegularFile(t *testing.T) {
 }
 
 func TestIsTerminalTrueOnDevNull(t *testing.T) {
+	t.Parallel()
 	// os.DevNull is /dev/null on POSIX and NUL on Windows, so this test is
 	// portable. On Windows NUL is not reported as a character device by Stat,
 	// so the assertion is only meaningful on POSIX platforms.

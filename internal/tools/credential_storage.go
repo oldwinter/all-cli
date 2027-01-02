@@ -251,12 +251,8 @@ func loadKubeconfigMeta(paths []string) (string, map[string]string, map[string]k
 		if !fileExists(p) {
 			continue
 		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var cfg kubeconfigMeta
-		if err := yaml.Unmarshal(data, &cfg); err != nil {
+		cfg, ok := loadSingleKubeconfigMeta(p)
+		if !ok {
 			continue
 		}
 		if currentContext == "" {
@@ -280,8 +276,35 @@ func loadKubeconfigMeta(paths []string) (string, map[string]string, map[string]k
 				users[name] = userEntry.User
 			}
 		}
+		if currentContext != "" {
+			if userName := contexts[currentContext]; userName != "" {
+				if _, resolved := users[userName]; resolved {
+					break
+				}
+			}
+		}
 	}
 	return currentContext, contexts, users
+}
+
+func loadSingleKubeconfigMeta(path string) (kubeconfigMeta, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return kubeconfigMeta{}, false
+	}
+	cfg, ok := parseKubeconfigMetaFastReader(f)
+	_ = f.Close()
+	if ok {
+		return cfg, true
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return kubeconfigMeta{}, false
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return kubeconfigMeta{}, false
+	}
+	return cfg, true
 }
 
 func isKeychainDockerStore(name string) bool {

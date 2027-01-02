@@ -175,9 +175,18 @@ func (a Adapter) CredentialStorage() model.CredentialStorageKind {
 	if len(a.envRemotes()) > 0 {
 		return model.CredentialStorageEnv
 	}
-	info, _, _, err := a.Inspect()
-	if err == nil && info.Found {
-		return model.CredentialStorageFile
+	candidatesFn := a.configCandidates
+	if candidatesFn == nil {
+		candidatesFn = ConfigCandidates
+	}
+	candidates, err := candidatesFn()
+	if err != nil {
+		return model.CredentialStorageUnknown
+	}
+	for _, p := range candidates {
+		if stat, statErr := os.Stat(p); statErr == nil && !stat.IsDir() {
+			return model.CredentialStorageFile
+		}
 	}
 	return model.CredentialStorageUnknown
 }
@@ -256,6 +265,7 @@ func parseRemoteNames(path string) ([]string, bool, error) {
 	encrypted := false
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {

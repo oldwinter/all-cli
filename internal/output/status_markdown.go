@@ -68,15 +68,32 @@ func printMarkdownMessages(
 	}
 }
 
+var (
+	markdownCellReplacer = strings.NewReplacer(
+		`\`, `\\`,
+		"|", `\|`,
+		"\r\n", "<br>",
+		"\n", "<br>",
+		"\r", "<br>",
+	)
+	markdownLineReplacer = strings.NewReplacer(
+		"\r\n", "<br>",
+		"\n", "<br>",
+		"\r", "<br>",
+	)
+)
+
 func markdownTableCell(value string) string {
 	value = strings.TrimSpace(value)
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, "|", `\|`)
-	return markdownLine(value)
+	if !strings.ContainsAny(value, "\\|\r\n") {
+		return value
+	}
+	return markdownCellReplacer.Replace(value)
 }
 
 func markdownLine(value string) string {
-	value = strings.ReplaceAll(value, "\r\n", "<br>")
-	value = strings.ReplaceAll(value, "\n", "<br>")
-	return strings.ReplaceAll(value, "\r", "<br>")
+	if !strings.ContainsAny(value, "\r\n") {
+		return value
+	}
+	return markdownLineReplacer.Replace(value)
 }

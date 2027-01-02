@@ -8,9 +8,12 @@ import (
 	"time"
 )
 
+const defaultProgressInterval = 120 * time.Millisecond
+
 type progressSpinner struct {
-	w     io.Writer
-	total int32
+	w        io.Writer
+	total    int32
+	interval time.Duration
 
 	done atomic.Int32
 	last atomic.Value // string
@@ -23,21 +26,26 @@ type progressSpinner struct {
 
 func newProgressSpinner(w io.Writer, total int) *progressSpinner {
 	p := &progressSpinner{
-		w:      w,
-		total:  int32(total),
-		stopCh: make(chan struct{}),
+		w:        w,
+		total:    int32(total),
+		interval: defaultProgressInterval,
+		stopCh:   make(chan struct{}),
 	}
 	p.last.Store("")
 	return p
 }
 
 func (p *progressSpinner) Start() {
+	interval := p.interval
+	if interval <= 0 {
+		interval = defaultProgressInterval
+	}
 	p.stoppedCh = make(chan struct{})
 	go func() {
 		defer close(p.stoppedCh)
 
 		frames := []string{"|", "/", "-", "\\"}
-		ticker := time.NewTicker(120 * time.Millisecond)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 
 		i := 0

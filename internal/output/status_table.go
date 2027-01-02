@@ -95,18 +95,16 @@ func printStatusTableFlat(w io.Writer, report model.StatusReport) {
 }
 
 func printStatusTableGroupedByCategory(w io.Writer, report model.StatusReport, opts StatusTableOptions) {
-	groups := map[string][]model.ToolSummary{}
-	seen := map[string]bool{}
-	categories := make([]string, 0, len(report.Tools))
+	groups := make(map[string][]model.ToolSummary, 12)
+	categories := make([]string, 0, 12)
 
 	for _, tool := range report.Tools {
 		category := strings.TrimSpace(tool.Category)
 		if category == "" {
 			category = "uncategorized"
 		}
-		if !seen[category] {
+		if _, exists := groups[category]; !exists {
 			categories = append(categories, category)
-			seen[category] = true
 		}
 		groups[category] = append(groups[category], tool)
 	}
@@ -143,8 +141,17 @@ func printStatusTableGroupedByCategory(w io.Writer, report model.StatusReport, o
 }
 
 func formatCurrentSummary(tool model.ToolSummary) string {
-	if len(tool.Current) == 0 {
+	switch len(tool.Current) {
+	case 0:
 		return ""
+	case 1:
+		for k, raw := range tool.Current {
+			v := strings.TrimSpace(raw)
+			if v == "" {
+				return ""
+			}
+			return k + "=" + v
+		}
 	}
 
 	keys := make([]string, 0, len(tool.Current))
@@ -153,15 +160,20 @@ func formatCurrentSummary(tool model.ToolSummary) string {
 	}
 	sort.Strings(keys)
 
-	parts := make([]string, 0, len(keys))
+	var b strings.Builder
 	for _, k := range keys {
 		v := strings.TrimSpace(tool.Current[k])
 		if v == "" {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s=%s", k, v))
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(v)
 	}
-	return strings.Join(parts, " ")
+	return b.String()
 }
 
 func boolToYesNo(b bool) string {

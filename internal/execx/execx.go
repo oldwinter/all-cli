@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -100,7 +101,7 @@ func (DefaultRunner) Run(ctx context.Context, name string, args ...string) CmdRe
 
 // stripANSI removes ANSI escape sequences from captured command output.
 func stripANSI(s string) string {
-	if s == "" {
+	if s == "" || strings.IndexByte(s, '\x1b') < 0 {
 		return s
 	}
 	return ansiEscapePattern.ReplaceAllString(s, "")

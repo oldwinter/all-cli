@@ -114,6 +114,7 @@ func RunDoctorFixes(ctx context.Context, runner execx.Runner, report model.Diagn
 		Installer: opts.Installer,
 		Items:     []model.DoctorFixItem{},
 	}
+	cachedLookPath := memoizeLookPath(lookPath)
 	seen := map[string]bool{}
 	for _, diagnostic := range report.Diagnostics {
 		toolID := strings.TrimSpace(diagnostic.RelatedTool)
@@ -121,10 +122,26 @@ func RunDoctorFixes(ctx context.Context, runner execx.Runner, report model.Diagn
 			continue
 		}
 		seen[toolID] = true
-		out.Items = append(out.Items, runDoctorFix(ctx, runner, toolID, opts, lookPath))
+		out.Items = append(out.Items, runDoctorFix(ctx, runner, toolID, opts, cachedLookPath))
 	}
 	out.Summary = summarizeDoctorFixes(out.Items)
 	return out
+}
+
+func memoizeLookPath(lookPath func(string) (string, error)) func(string) (string, error) {
+	type result struct {
+		path string
+		err  error
+	}
+	cache := make(map[string]result, 4)
+	return func(name string) (string, error) {
+		if res, ok := cache[name]; ok {
+			return res.path, res.err
+		}
+		path, err := lookPath(name)
+		cache[name] = result{path: path, err: err}
+		return path, err
+	}
 }
 
 func runDoctorFix(ctx context.Context, runner execx.Runner, toolID string, opts DoctorFixOptions, lookPath func(string) (string, error)) model.DoctorFixItem {

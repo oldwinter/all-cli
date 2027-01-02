@@ -355,7 +355,19 @@ func isSafeSuggestionRune(r rune) bool {
 // untrusted config values, paths, or error strings cannot emit raw ANSI escapes
 // or inject fake lines into terminal output.
 func EscapeControlChars(s string) string {
+	needsEscape := false
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			needsEscape = true
+			break
+		}
+	}
+	if !needsEscape {
+		return s
+	}
+
 	var b strings.Builder
+	b.Grow(len(s) + 8)
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			quoted := strconv.QuoteRune(r)

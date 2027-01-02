@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"bufio"
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -55,6 +54,10 @@ func readPrometheus(path string) (map[metricKey]metricValue, error) {
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		line := scanner.Text()
+		if !strings.HasPrefix(line, "all_cli_command_total{") &&
+			!strings.HasPrefix(line, "all_cli_command_duration_seconds_sum{") {
+			continue
+		}
 		name, key, valueText, ok := parseMetricLine(line)
 		if !ok {
 			continue
@@ -73,8 +76,6 @@ func readPrometheus(path string) (map[metricKey]metricValue, error) {
 				continue
 			}
 			current.DurationSum = value
-		case "all_cli_command_duration_seconds_count":
-			continue
 		default:
 			continue
 		}
@@ -90,9 +91,9 @@ func parseMetricLine(line string) (string, metricKey, string, bool) {
 		return "", metricKey{}, "", false
 	}
 	name := line[:open]
-	labels := line[open+1 : close+2]
-	var command, result string
-	if _, err := fmt.Sscanf(labels, `command=%q,result=%q`, &command, &result); err != nil {
+	labels := line[open+1 : close+1]
+	command, result, ok := parsePrometheusLabels(labels)
+	if !ok {
 		return "", metricKey{}, "", false
 	}
 	value := strings.TrimSpace(line[close+3:])
@@ -100,6 +101,51 @@ func parseMetricLine(line string) (string, metricKey, string, bool) {
 		return "", metricKey{}, "", false
 	}
 	return name, metricKey{Command: command, Result: result}, value, true
+}
+
+func parsePrometheusLabels(labels string) (string, string, bool) {
+	rest, ok := strings.CutPrefix(labels, `command=`)
+	if !ok {
+		return "", "", false
+	}
+	cmdQuoted, tail, ok := splitQuotedValue(rest)
+	if !ok {
+		return "", "", false
+	}
+	resQuoted, ok := strings.CutPrefix(tail, `,result=`)
+	if !ok {
+		return "", "", false
+	}
+	command, err := strconv.Unquote(cmdQuoted)
+	if err != nil {
+		return "", "", false
+	}
+	result, err := strconv.Unquote(resQuoted)
+	if err != nil {
+		return "", "", false
+	}
+	return command, result, true
+}
+
+func splitQuotedValue(s string) (string, string, bool) {
+	if len(s) < 2 || s[0] != '"' {
+		return "", "", false
+	}
+	escaped := false
+	for i := 1; i < len(s); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if s[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if s[i] == '"' {
+			return s[:i+1], s[i+1:], true
+		}
+	}
+	return "", "", false
 }
 
 func writePrometheus(path string, metrics map[metricKey]metricValue) error {
@@ -117,19 +163,37 @@ func writePrometheus(path string, metrics map[metricKey]metricValue) error {
 		return keys[i].Result < keys[j].Result
 	})
 
+	labels := make([]string, len(keys))
+	for i, key := range keys {
+		labels[i] = prometheusLabels(key)
+	}
+
 	var output strings.Builder
+	output.Grow(256 + len(keys)*180)
 	output.WriteString("# HELP all_cli_command_total Completed all-cli commands.\n")
 	output.WriteString("# TYPE all_cli_command_total counter\n")
-	for _, key := range keys {
+	for i, key := range keys {
 		value := metrics[key]
-		fmt.Fprintf(&output, "all_cli_command_total%s %d\n", prometheusLabels(key), value.Count)
+		output.WriteString("all_cli_command_total")
+		output.WriteString(labels[i])
+		output.WriteByte(' ')
+		output.WriteString(strconv.FormatUint(value.Count, 10))
+		output.WriteByte('\n')
 	}
 	output.WriteString("# HELP all_cli_command_duration_seconds Command duration in seconds.\n")
 	output.WriteString("# TYPE all_cli_command_duration_seconds summary\n")
-	for _, key := range keys {
+	for i, key := range keys {
 		value := metrics[key]
-		fmt.Fprintf(&output, "all_cli_command_duration_seconds_sum%s %.6f\n", prometheusLabels(key), value.DurationSum)
-		fmt.Fprintf(&output, "all_cli_command_duration_seconds_count%s %d\n", prometheusLabels(key), value.Count)
+		output.WriteString("all_cli_command_duration_seconds_sum")
+		output.WriteString(labels[i])
+		output.WriteByte(' ')
+		output.WriteString(strconv.FormatFloat(value.DurationSum, 'f', 6, 64))
+		output.WriteByte('\n')
+		output.WriteString("all_cli_command_duration_seconds_count")
+		output.WriteString(labels[i])
+		output.WriteByte(' ')
+		output.WriteString(strconv.FormatUint(value.Count, 10))
+		output.WriteByte('\n')
 	}
 
 	temp, err := os.CreateTemp(filepath.Dir(path), ".all-cli-prom-*")
@@ -152,16 +216,12 @@ func writePrometheus(path string, metrics map[metricKey]metricValue) error {
 	return os.Rename(tempPath, path)
 }
 
-func prometheusLabels(key metricKey) string {
-	return fmt.Sprintf(
-		`{command="%s",result="%s"}`,
-		escapePrometheusLabel(key.Command),
-		escapePrometheusLabel(key.Result),
-	)
-}
+var prometheusLabelReplacer = strings.NewReplacer(
+	`\`, `\\`,
+	"\n", `\n`,
+	`"`, `\"`,
+)
 
-func escapePrometheusLabel(value string) string {
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, "\n", `\n`)
-	return strings.ReplaceAll(value, `"`, `\"`)
+func prometheusLabels(key metricKey) string {
+	return `{command="` + prometheusLabelReplacer.Replace(key.Command) + `",result="` + prometheusLabelReplacer.Replace(key.Result) + `"}`
 }
